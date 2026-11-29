@@ -1,44 +1,67 @@
 import os
 import re
-from datetime import datetime
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 from rich import print
-from rich.panel import Panel
 from rich.console import Console
+from rich.panel import Panel
 
 from core.config import CHANGELOG_FILENAME, DEFAULT_REMOTE, ROOT_DIRS
 from core.conventional_commits import parse_conventional_commit
 from core.repositories import iter_git_repositories
-from core.versioning import compute_next_version_from_messages, get_last_semver_tag
+from core.versioning import compute_next_version_from_messages, get_last_semver_tag, parse_semver
 from utils.common import is_dry_run
-from utils.git import git_command_checked, git_output
 from utils.console import ask_yes_no
+from utils.git import git_command_checked, git_output
 
 console = Console()
-CHANGELOG_TITLE = "# 📅 CHANGELOG"
+CHANGELOG_TITLE = "# Changelog"
+CHANGELOG_INTRO = (
+    "All notable changes to this project will be documented in this file.\n\n"
+    "The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),\n"
+    "and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)."
+)
+LEGACY_CHANGELOG_TITLES = ("# 📅 CHANGELOG", "# Change Log")
 CHANGELOG_SECTION_RE = re.compile(
     r"^## \[(?P<label>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?\s*$",
     re.MULTILINE,
 )
 
-EMOJI_MAP = {
-    "feat": "✨",
-    "fix": "🐛",
-    "docs": "📝",
-    "refactor": "🧹",
-    "test": "✅",
-    "chore": "🔧",
-    "style": "🎨",
-    "perf": "🚀",
-    "ci": "🔁",
-    "build": "🏗️",
+KEEP_A_CHANGELOG_SECTIONS = (
+    "Added",
+    "Changed",
+    "Deprecated",
+    "Removed",
+    "Fixed",
+    "Security",
+)
+
+TYPE_TO_KAC_SECTION = {
+    "feat": "Added",
+    "fix": "Fixed",
+    "perf": "Changed",
+    "refactor": "Changed",
+    "style": "Changed",
+    "docs": "Changed",
+    "test": "Changed",
+    "chore": "Changed",
+    "ci": "Changed",
+    "build": "Changed",
 }
 
 EXCLUDED_KEYWORDS = [
-    "changelog", "readme", "merge", "auto commit", "autocommit", "bump", "version", "initial commit"
+    "changelog",
+    "readme",
+    "merge",
+    "auto commit",
+    "autocommit",
+    "bump",
+    "version",
+    "initial commit",
 ]
+
 
 def get_current_branch(path: str) -> str:
     return git_output(path, ["branch", "--show-current"])
@@ -51,6 +74,17 @@ def get_staged_files(path: str) -> list[str]:
 
 def get_last_tag(path: str) -> str | None:
     return get_last_semver_tag(path)
+
+
+def get_semver_tags(path: str) -> list[str]:
+    """Return SemVer tags (vX.Y.Z) sorted in ascending version order."""
+    output = git_output(path, ["tag", "--list", "v*.*.*", "--sort=v:refname"])
+    return [tag.strip() for tag in output.splitlines() if parse_semver(tag.strip())]
+
+
+def get_tag_date(path: str, tag: str) -> str:
+    date_str = git_output(path, ["log", "-1", "--format=%cs", tag]).strip()
+    return date_str or datetime.now().strftime("%Y-%m-%d")
 
 
 def read_changelog(repo_path: str) -> str:
@@ -82,14 +116,19 @@ def unstage_changelog(path: str) -> None:
     )
 
 
-def get_commits_since_tag(path: str, last_tag: str | None = None) -> list[str]:
-    range_spec = f"{last_tag}..HEAD" if last_tag else "HEAD"
+def get_commits_in_range(path: str, range_spec: str) -> list[str]:
     log_output = git_output(path, ["log", range_spec, "--pretty=format:%s", "--no-merges"])
     commits = log_output.splitlines()
     return [
-        commit for commit in commits
+        commit
+        for commit in commits
         if commit and not any(keyword in commit.lower() for keyword in EXCLUDED_KEYWORDS)
     ]
+
+
+def get_commits_since_tag(path: str, last_tag: str | None = None) -> list[str]:
+    range_spec = f"{last_tag}..HEAD" if last_tag else "HEAD"
+    return get_commits_in_range(path, range_spec)
 
 
 def classify_commits(commits: list[str]) -> tuple[dict[str, list[str]], list[str]]:
@@ -106,8 +145,19 @@ def classify_commits(commits: list[str]) -> tuple[dict[str, list[str]], list[str
     return categorized, uncategorized
 
 
+def _normalize_label(label: str) -> str:
+    cleaned = label.strip()
+    if cleaned.lower() == "unreleased":
+        return "unreleased"
+    return cleaned.lstrip("v")
+
+
 def has_changelog_section(content: str, version_label: str) -> bool:
-    return any(match.group("label") == version_label for match in CHANGELOG_SECTION_RE.finditer(content or ""))
+    target = _normalize_label(version_label)
+    return any(
+        _normalize_label(match.group("label")) == target
+        for match in CHANGELOG_SECTION_RE.finditer(content or "")
+    )
 
 
 def split_changelog_sections(content: str) -> tuple[str, list[tuple[str, str]]]:
@@ -128,14 +178,25 @@ def split_changelog_sections(content: str) -> tuple[str, list[tuple[str, str]]]:
     return prefix, sections
 
 
-def compose_changelog(prefix: str, sections: list[tuple[str, str]]) -> str:
+def _normalize_prefix(prefix: str) -> str:
     prefix_block = (prefix or "").strip()
-    if not prefix_block:
-        prefix_block = CHANGELOG_TITLE
-    elif CHANGELOG_TITLE not in prefix_block:
-        prefix_block = f"{CHANGELOG_TITLE}\n\n{prefix_block}"
+    for legacy_title in LEGACY_CHANGELOG_TITLES:
+        if prefix_block == legacy_title:
+            prefix_block = ""
+        elif prefix_block.startswith(f"{legacy_title}\n"):
+            prefix_block = prefix_block[len(legacy_title) :].strip()
 
-    parts = [prefix_block]
+    if not prefix_block:
+        return f"{CHANGELOG_TITLE}\n\n{CHANGELOG_INTRO}"
+
+    if prefix_block.startswith(CHANGELOG_TITLE):
+        return prefix_block
+
+    return f"{CHANGELOG_TITLE}\n\n{prefix_block}"
+
+
+def compose_changelog(prefix: str, sections: list[tuple[str, str]]) -> str:
+    parts = [_normalize_prefix(prefix)]
     for _, section_text in sections:
         cleaned = section_text.strip()
         if cleaned:
@@ -146,12 +207,15 @@ def compose_changelog(prefix: str, sections: list[tuple[str, str]]) -> str:
 
 def upsert_changelog_section(existing_content: str, section_content: str, version_label: str) -> str:
     prefix, sections = split_changelog_sections(existing_content)
-    remaining_sections = [(label, text) for label, text in sections if label != version_label]
+    target = _normalize_label(version_label)
+    remaining_sections = [
+        (label, text) for label, text in sections if _normalize_label(label) != target
+    ]
 
     insert_index = 0
-    if version_label != "Unreleased":
+    if target != "unreleased":
         for index, (label, _) in enumerate(remaining_sections):
-            if label == "Unreleased":
+            if _normalize_label(label) == "unreleased":
                 insert_index = index + 1
                 break
 
@@ -170,32 +234,113 @@ def resolve_changelog_version_label(repo_path: str, commits: list[str], existing
     return compute_next_version_from_messages(repo_path, commits, default_first="v0.1.0")
 
 
-def generate_changelog(commits: list[str], version_label: str) -> str:
+def _route_subject_to_kac_section(commit_type: str | None, subject: str) -> str:
+    lowered = subject.lower()
+    if commit_type == "fix" and any(
+        token in lowered for token in ("cve", "xss", "csrf", "vuln", "security", "sanitize", "secret")
+    ):
+        return "Security"
+    if commit_type is None and lowered.startswith(("remove ", "delete ", "drop ")):
+        return "Removed"
+    if commit_type is None:
+        return "Changed"
+    return TYPE_TO_KAC_SECTION.get(commit_type, "Changed")
+
+
+def _format_entry(message: str) -> str:
+    cleaned = message.strip()
+    if not cleaned:
+        return ""
+    if cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def generate_changelog(
+    commits: list[str],
+    version_label: str,
+    release_date: str | None = None,
+) -> str:
     categorized, uncategorized = classify_commits(commits)
-    if version_label == "Unreleased":
+    if _normalize_label(version_label) == "unreleased":
         header = "## [Unreleased]"
     else:
-        header = f"## [{version_label}] - {datetime.now().strftime('%Y-%m-%d')}"
+        date_str = release_date or datetime.now().strftime("%Y-%m-%d")
+        header = f"## [{version_label}] - {date_str}"
+
+    grouped: dict[str, list[str]] = {section: [] for section in KEEP_A_CHANGELOG_SECTIONS}
+    seen_per_section: dict[str, set[str]] = {section: set() for section in KEEP_A_CHANGELOG_SECTIONS}
+
+    def add_entry(section: str, raw_msg: str) -> None:
+        formatted = _format_entry(raw_msg)
+        if not formatted:
+            return
+        dedupe_key = formatted.lower()
+        if dedupe_key not in seen_per_section[section]:
+            seen_per_section[section].add(dedupe_key)
+            grouped[section].append(formatted)
+
+    for commit_type, messages in categorized.items():
+        for msg in messages:
+            section = _route_subject_to_kac_section(commit_type, msg)
+            add_entry(section, msg)
+
+    for msg in uncategorized:
+        section = _route_subject_to_kac_section(None, msg)
+        add_entry(section, msg)
 
     block = [header, ""]
-
-    for commit_type in EMOJI_MAP:
-        messages = categorized.get(commit_type, [])
-        if not messages:
+    for section in KEEP_A_CHANGELOG_SECTIONS:
+        entries = grouped[section]
+        if not entries:
             continue
-        emoji = EMOJI_MAP[commit_type]
-        block.append(f"### {emoji} {commit_type.capitalize()}")
-        for msg in messages:
-            block.append(f"- {msg}")
+        block.append(f"### {section}")
         block.append("")
-
-    if uncategorized:
-        block.append("### 🔖 Others")
-        for msg in uncategorized:
-            block.append(f"- {msg}")
+        for entry in entries:
+            block.append(f"- {entry}")
         block.append("")
 
     return "\n".join(block).rstrip() + "\n"
+
+
+def build_backfilled_changelog(repo_path: str, existing_content: str = "") -> str:
+    """Backfill missing SemVer tag sections while preserving existing changelog entries."""
+    content = existing_content
+    tags = get_semver_tags(repo_path)
+
+    previous_tag: str | None = None
+    for tag in tags:
+        range_spec = f"{previous_tag}..{tag}" if previous_tag else tag
+        previous_tag = tag
+        if has_changelog_section(content, tag):
+            continue
+        commits = get_commits_in_range(repo_path, range_spec)
+        if not commits:
+            continue
+        tag_date = get_tag_date(repo_path, tag)
+        section = generate_changelog(commits, tag, release_date=tag_date)
+        content = upsert_changelog_section(content, section, tag)
+
+    if not has_changelog_section(content, "Unreleased"):
+        unreleased_commits = get_commits_since_tag(repo_path, tags[-1] if tags else None)
+        if unreleased_commits:
+            unreleased_section = generate_changelog(unreleased_commits, "Unreleased")
+        else:
+            unreleased_section = "## [Unreleased]\n"
+        content = upsert_changelog_section(content, unreleased_section, "Unreleased")
+
+    return content
+
+
+def backfill_changelog_from_tags(repo_path: str) -> str:
+    existing_content = read_changelog(repo_path)
+    updated_content = build_backfilled_changelog(repo_path, existing_content)
+    if updated_content == existing_content:
+        return "noop"
+    if is_dry_run():
+        return "dry-run"
+    write_changelog(repo_path, updated_content)
+    return "updated"
 
 
 def update_changelog(repo_path: str, changelog_content: str, version_label: str) -> str:
@@ -227,7 +372,10 @@ def commit_and_push_changelog(repo_path: str) -> bool:
     extras = staged_files - {CHANGELOG_FILENAME}
     if extras:
         extras_list = ", ".join(sorted(extras))
-        print(f"⚠️ Other staged files detected ({extras_list}). Commit aborted to avoid bundling unrelated changes.")
+        print(
+            f"⚠️ Other staged files detected ({extras_list}). "
+            "Commit aborted to avoid bundling unrelated changes."
+        )
         return False
 
     changelog_already_staged = CHANGELOG_FILENAME in staged_files
@@ -303,6 +451,14 @@ def update_all_repos_interactive(root_dirs: list[str]) -> None:
             existing_changelog = read_changelog(repo_path)
             commits = get_commits_since_tag(repo_path, last_tag)
             if not commits:
+                if not existing_changelog.strip() and last_tag:
+                    if ask_yes_no(
+                        f"📚 {repo}: CHANGELOG.md is missing while tags exist (latest {last_tag}). Backfill from tags?",
+                        default="n",
+                    ):
+                        status = backfill_changelog_from_tags(repo_path)
+                        print(f"ℹ️ {repo}: backfill status = {status}")
+                        continue
                 print(f"⚪ {repo}: No new commits to update changelog")
                 continue
 

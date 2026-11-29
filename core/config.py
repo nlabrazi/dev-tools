@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from utils.git import git_command, git_output
 
@@ -99,8 +100,21 @@ def resolve_repo_base_branch(repo_path: str, remote: str | None = None) -> tuple
     return None, f"could not resolve {remote_name}/HEAD and {remote_name}/{fallback} is unavailable"
 
 
+def resolve_templates_dir() -> str:
+    configured = _optional_env_name("DEVTOOLS_TEMPLATES_DIR")
+    if configured:
+        return os.path.expanduser(configured)
+
+    sibling = Path(__file__).resolve().parent.parent.parent / "dev-platform" / "templates"
+    if sibling.is_dir():
+        return str(sibling)
+
+    return os.path.expanduser("~/code/bricolage/dev-platform/templates")
+
+
 ROOT_DIRS = _resolve_root_dirs()
 DEFAULT_REMOTE = _env_name("DEVTOOLS_REMOTE", "origin")
 DEFAULT_BASE_BRANCH = _env_name("DEVTOOLS_BASE_BRANCH", LEGACY_BASE_BRANCH)
 DEFAULT_HEAD_BRANCH = _env_name("DEVTOOLS_HEAD_BRANCH", "staging")
 CHANGELOG_FILENAME = "CHANGELOG.md"
+DEFAULT_TEMPLATES_DIR = resolve_templates_dir()
