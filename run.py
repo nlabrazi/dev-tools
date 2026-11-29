@@ -61,7 +61,13 @@ def load_env_file(path: str | Path | None = None) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE, ROOT_DIRS, describe_base_branch_strategy
+    from core.config import (
+        DEFAULT_HEAD_BRANCH,
+        DEFAULT_REMOTE,
+        DEFAULT_TEMPLATES_DIR,
+        ROOT_DIRS,
+        describe_base_branch_strategy,
+    )
     from core.ollama import (
         DEFAULT_DEBUG_MAX_CHARS,
         DEFAULT_HOST,
@@ -82,6 +88,7 @@ Main environment variables:
   DEVTOOLS_REMOTE               Git remote name. Current default: {DEFAULT_REMOTE}
   DEVTOOLS_HEAD_BRANCH          Integration branch. Current default: {DEFAULT_HEAD_BRANCH}
   DEVTOOLS_BASE_BRANCH          Force a base branch instead of resolving origin/HEAD
+  DEVTOOLS_TEMPLATES_DIR        Canonical templates directory. Current value: {DEFAULT_TEMPLATES_DIR}
   DEVTOOLS_GIT_TIMEOUT          Git command timeout in seconds. Default: {DEFAULT_GIT_TIMEOUT}
   DEVTOOLS_NO_CLEAR             Set to 1 to disable screen clearing transitions
   GH_PR_MERGE_TIMEOUT           Wait for effective PR merge. Default: 90
@@ -194,15 +201,23 @@ def _handle_coverage(*, root_dirs: list[str], **_: Any) -> None:
     run_coverage_workflow(root_dirs)
 
 
+def _handle_templates(*, root_dirs: list[str], **_: Any) -> None:
+    from core.templates import run_templates_workflow
+
+    section_title("Governance & Templates", "📄")
+    run_templates_workflow(root_dirs)
+
+
 WORKFLOW_ITEMS: tuple[WorkflowMenuItem, ...] = (
     WorkflowMenuItem("1", "Auto Commit", "Build, confirm, commit and push staged changes.", _handle_auto_commit),
     WorkflowMenuItem("2", "Merge", "Create and auto-merge release pull requests.", _handle_merge),
     WorkflowMenuItem("3", "Review Code", "Explain selected code context in French.", _handle_review),
     WorkflowMenuItem("4", "Comment Code", "Preview and optionally apply source comments.", _handle_comment),
-    WorkflowMenuItem("5", "Changelog", "Update changelogs from Conventional Commits.", _handle_changelog),
+    WorkflowMenuItem("5", "Changelog", "Update Keep a Changelog files from Conventional Commits.", _handle_changelog),
     WorkflowMenuItem("6", "Sync", "Fast-forward local base branches.", _handle_sync),
     WorkflowMenuItem("7", "Dependency Maintenance", "Audit stacks, Renovate PRs with Ollama, and runtime alignment.", _handle_maintenance),
     WorkflowMenuItem("8", "Code Coverage", "Audit coverage, check gitignores, and run test suites.", _handle_coverage),
+    WorkflowMenuItem("9", "Governance & Templates", "Audit README/CHANGELOG/LICENSE and scaffold from dev-platform templates.", _handle_templates),
     WorkflowMenuItem("q", "Quit", "Return to your shell.", None),
 )
 
@@ -220,6 +235,9 @@ MENU_ALIASES: dict[str, str] = {
     "bump": "7",
     "coverage": "8",
     "cov": "8",
+    "templates": "9",
+    "docs": "9",
+    "license": "9",
     "quit": "q",
     "exit": "q",
 }
@@ -251,7 +269,7 @@ def render_main_menu(
     )
 
     table = ui_table(
-        caption="Tapez un chiffre (1-8) ou une commande (commit, merge, deps, coverage, sync, q).",
+        caption="Tapez un chiffre (1-9) ou une commande (commit, merge, deps, coverage, templates, sync, q).",
     )
     table.add_column("Key", justify="center", style="bold bright_yellow", no_wrap=True)
     table.add_column("Workflow", style="bold bright_green", no_wrap=True)
@@ -279,7 +297,7 @@ def ask_main_action() -> str:
         if resolved is not None:
             return resolved
         console.print(
-            f"  [bright_yellow]Commande inconnue '{raw.strip()}'. Utilisez 1-8, commit, merge, deps, sync, coverage ou q.[/]"
+            f"  [bright_yellow]Commande inconnue '{raw.strip()}'. Utilisez 1-9, commit, merge, deps, sync, coverage, templates ou q.[/]"
         )
 
 
@@ -735,7 +753,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     from utils.common import set_dry_run
-    from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE, ROOT_DIRS, describe_base_branch_strategy
+    from core.config import (
+        DEFAULT_HEAD_BRANCH,
+        DEFAULT_REMOTE,
+        ROOT_DIRS,
+        describe_base_branch_strategy,
+    )
 
     if args.dry_run:
         set_dry_run(True)

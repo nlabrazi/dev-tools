@@ -6,6 +6,7 @@ from unittest.mock import call, patch
 from core.changelog import (
     CHANGELOG_FILENAME,
     CHANGELOG_TITLE,
+    build_backfilled_changelog,
     classify_commits,
     commit_and_push_changelog,
     generate_changelog,
@@ -56,11 +57,12 @@ class ChangelogTests(unittest.TestCase):
         self.assertEqual(categorized["style"], ["align navigation spacing"])
         self.assertEqual(uncategorized, ["merge branch staging into master"])
 
-    def test_generate_changelog_uses_unreleased_without_date(self) -> None:
+    def test_generate_changelog_uses_keep_a_changelog_sections_and_unreleased(self) -> None:
         output = generate_changelog(
             [
                 "feat(api): add release endpoint",
                 "fix(worker): guard empty jobs",
+                "fix(auth): sanitize redirect url to prevent xss",
                 "misc cleanup",
             ],
             "Unreleased",
@@ -68,12 +70,10 @@ class ChangelogTests(unittest.TestCase):
 
         self.assertTrue(output.startswith("## [Unreleased]\n"))
         self.assertNotIn("## [Unreleased] - ", output)
-        self.assertIn("### ✨ Feat", output)
-        self.assertIn("- add release endpoint", output)
-        self.assertIn("### 🐛 Fix", output)
-        self.assertIn("- guard empty jobs", output)
-        self.assertIn("### 🔖 Others", output)
-        self.assertIn("- misc cleanup", output)
+        self.assertIn("### Added\n\n- Add release endpoint", output)
+        self.assertIn("### Changed\n\n- Misc cleanup", output)
+        self.assertIn("### Fixed\n\n- Guard empty jobs", output)
+        self.assertIn("### Security\n\n- Sanitize redirect url to prevent xss", output)
 
     def test_generate_changelog_dates_release_versions(self) -> None:
         with patch("core.changelog.datetime") as mocked_datetime:
@@ -82,21 +82,47 @@ class ChangelogTests(unittest.TestCase):
 
         self.assertTrue(output.startswith("## [v1.3.0] - 2026-04-10\n"))
 
-    def test_upsert_changelog_section_is_idempotent_and_deduplicates_same_label(self) -> None:
+    def test_generate_changelog_accepts_explicit_release_date(self) -> None:
+        output = generate_changelog(
+            ["feat(api): add release endpoint"],
+            "v1.3.0",
+            release_date="2026-03-15",
+        )
+        self.assertTrue(output.startswith("## [v1.3.0] - 2026-03-15\n"))
+
+    def test_upsert_changelog_section_is_idempotent_and_normalizes_legacy_title(self) -> None:
         existing = (
             "## [Unreleased]\n\n- old entry\n\n"
             "## [Unreleased]\n\n- older duplicate\n\n"
-            f"{CHANGELOG_TITLE}\n\n"
+            "# 📅 CHANGELOG\n\n"
             "## [v1.2.3] - 2026-04-01\n\n- shipped\n"
         )
-        section = "## [Unreleased]\n\n### ✨ Feat\n- add release endpoint\n"
+        section = "## [Unreleased]\n\n### Added\n\n- Add release endpoint\n"
 
         updated_once = upsert_changelog_section(existing, section, "Unreleased")
         updated_twice = upsert_changelog_section(updated_once, section, "Unreleased")
 
         self.assertEqual(updated_once, updated_twice)
         self.assertEqual(updated_once.count("## [Unreleased]"), 1)
-        self.assertTrue(updated_once.startswith(f"{CHANGELOG_TITLE}\n\n## [Unreleased]"))
+        self.assertTrue(updated_once.startswith(f"{CHANGELOG_TITLE}\n\nAll notable changes"))
+        self.assertNotIn("# 📅 CHANGELOG", updated_once)
+
+    def test_build_backfilled_changelog_preserves_existing_sections_and_adds_missing_tags(self) -> None:
+        existing = (
+            "# Changelog\n\n"
+            "All notable changes to this project will be documented in this file.\n\n"
+            "## [v0.1.0] - 2026-01-10\n\n### Added\n\n- Handcrafted entry\n"
+        )
+        with patch("core.changelog.get_semver_tags", return_value=["v0.1.0", "v0.2.0"]), patch(
+            "core.changelog.get_commits_in_range",
+            side_effect=[["feat: add dashboard"], []],
+        ), patch("core.changelog.get_tag_date", return_value="2026-02-01"):
+            result = build_backfilled_changelog("/tmp/repo", existing)
+
+        self.assertIn("- Handcrafted entry", result)
+        self.assertIn("## [v0.2.0] - 2026-02-01", result)
+        self.assertIn("- Add dashboard", result)
+        self.assertIn("## [Unreleased]", result)
 
     def test_resolve_changelog_version_label_prefers_existing_unreleased(self) -> None:
         label = resolve_changelog_version_label(
@@ -130,7 +156,7 @@ class ChangelogTests(unittest.TestCase):
             repo_path = Path(tmp_dir)
             target = repo_path / CHANGELOG_FILENAME
             target.write_text(f"{CHANGELOG_TITLE}\n\n## [v1.2.3] - 2026-04-01\n\n- shipped\n", encoding="utf-8")
-            section = "## [v1.3.0] - 2026-04-10\n\n### ✨ Feat\n- add release endpoint\n"
+            section = "## [v1.3.0] - 2026-04-10\n\n### Added\n\n- Add release endpoint\n"
 
             first_status = update_changelog(str(repo_path), section, "v1.3.0")
             second_status = update_changelog(str(repo_path), section, "v1.3.0")
@@ -147,7 +173,7 @@ class ChangelogTests(unittest.TestCase):
             target = repo_path / CHANGELOG_FILENAME
             original = f"{CHANGELOG_TITLE}\n"
             target.write_text(original, encoding="utf-8")
-            section = "## [Unreleased]\n\n### ✨ Feat\n- add release endpoint\n"
+            section = "## [Unreleased]\n\n### Added\n\n- Add release endpoint\n"
 
             with patch("core.changelog.is_dry_run", return_value=True):
                 status = update_changelog(str(repo_path), section, "Unreleased")

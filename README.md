@@ -1,12 +1,12 @@
-<a name="readme-top"></a>
+<a id="readme-top"></a>
 
 <!-- PROJECT SHIELDS -->
 [![Contributors][contributors-shield]][contributors-url]
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
-[![License][license-shield]][license-url]
-[![GitHub][github-shield]][github-url]
+[![MIT License][license-shield]][license-url]
+[![LinkedIn][linkedin-shield]][linkedin-url]
 
 <!-- TABLE OF CONTENTS -->
 <details>
@@ -23,15 +23,20 @@
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
         <li><a href="#configuration">Configuration</a></li>
         <li><a href="#usage">Usage</a></li>
         <li><a href="#ai-code-workflows">AI Code Workflows</a></li>
+        <li><a href="#changelog-workflow">Changelog &amp; Tag Backfill</a></li>
         <li><a href="#dependency-maintenance">Dependency Maintenance</a></li>
+        <li><a href="#code-coverage">Code Coverage</a></li>
+        <li><a href="#governance-and-templates">Governance &amp; Templates</a></li>
         <li><a href="#tests">Tests</a></li>
       </ul>
     </li>
-    <li><a href="#contributing">Contributing</a>
+    <li>
+      <a href="#contributing">Contributing</a>
       <ul>
         <li><a href="#license">License</a></li>
         <li><a href="#contact">Contact</a></li>
@@ -41,44 +46,45 @@
 </details>
 
 <!-- ABOUT THE PROJECT -->
-<a name="about-the-project"></a>
-# 🧠 About The Project
+<a id="about-the-project"></a>
+# 🧠 About The Project — Dev Tools
 
 <p align="center">
   <a href="https://github.com/nlabrazi/dev-tools">
-    <img src="public/assets/images/screenshot.png" alt="Dev Tools Screenshot" width="100%" height="400" />
+    <img src="public/assets/images/screenshot.png" alt="Dev Tools Screenshot" width="100%" />
   </a>
 </p>
 
-<a name="description"></a>
+<a id="description"></a>
 ### ℹ️ Description
 
-Dev Tools is a Python CLI runner designed to automate local Git workflows across multiple repositories. It guides each step interactively, asks for confirmation before sensitive actions, and centralizes repetitive routines commonly found in multi-repo environments.
+Dev Tools is a Python CLI control deck designed to automate local Git, dependency maintenance, code coverage, and repository governance workflows across multiple repositories. It features a compact retro **Amstrad CPC** phosphor terminal interface, guides every step interactively, supports `--dry-run` simulation, and asks for explicit confirmation before mutating files or Git references.
 
-- 🔧 Interactive auto-commit on the configured integration branch, with a message preview before validation.
-- 🤖 Ollama-assisted commit and Pull Request message generation, with heuristic fallback when the model is disabled or unavailable.
-- 🔎 AI-assisted code reviews that explain current changes, staged changes, branch diffs, commits, or a specific file in French.
-- 💬 Source comment suggestions with preview, explicit confirmation, dry-run support, and guarded file updates.
-- 🔀 Pull Request creation and auto-merge between the integration branch and the base branch through `gh`.
-- 📝 `CHANGELOG.md` updates generated from Conventional Commits, with semver release suggestions.
-- 🔄 Safe synchronization of local base branches, with `origin/HEAD` resolution, legacy fallback, and explicit override support.
-- 🛡️ Read-only **Dependency Maintenance** audit with stack detection, Renovate preset & Dependency Dashboard verification, cross-environment runtime matrix, and Ollama-assisted French analysis of Renovate PRs (risk level, breaking changes, and CI/runtime alignment impacts).
-- 🔒 Security guardrails for remote Ollama hosts to prevent unintended transmission of Git diffs or commit summaries.
+- 🖥️ **Amstrad Console UI**: compact double-border status headers, screen-clearing workflow transitions (`DEVTOOLS_NO_CLEAR=1` to disable), and an interactive `dev-tools>` command prompt accepting both menu keys (`1-9`, `q`) and aliases (`commit`, `merge`, `deps`, `coverage`, `templates`, `sync`, etc.).
+- 🔧 **`[1] Auto Commit`**: interactive staging, commit, and push on the configured integration branch (`staging`) with message preview and Ollama/heuristic Conventional Commit generation.
+- 🔁 **`[2] Merge`**: Pull Request creation and auto-merge between integration and base branches via `gh`, with automatic post-merge `staging` synchronization.
+- 🔎 **`[3] Review Code`** & 💬 **`[4] Comment Code`**: read-only Ollama-assisted code explanations in French and conservative, preview-confirmed source comment suggestions.
+- 📝 **`[5] Changelog`**: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) + [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html) generation from Conventional Commits with automatic security routing, deduplication, and full SemVer tag backfill when `CHANGELOG.md` is missing.
+- ⏳ **`[6] Sync`**: safe fast-forward synchronization of local base branches with `origin/HEAD` resolution and override support.
+- 📦 **`[7] Dependency Maintenance`**: single-repo or `ALL` audit with Decision Dashboard, npm Workspaces lockfile drift detection, Mend lookup warning surfacing, Renovate onboarding, Ollama-assisted PR risk analysis, stack-aware validations, and production rollback checklist.
+- 📊 **`[8] Code Coverage`**: multi-repo coverage audit (JS/TS, Python, Ruby), test runner & provider discovery, single-repo or `ALL` coverage execution, and automated `.gitignore` hardening for coverage artefacts.
+- 📄 **`[9] Governance & Templates`**: cross-repo audit of `README.md`, `CHANGELOG.md`, `LICENSE`, and `package.json` `"license"` consistency, plus interactive scaffolding from canonical `dev-platform/templates/` (`DEVTOOLS_TEMPLATES_DIR`).
+- 🔒 **Security guardrails** preventing unintended transmission of Git diffs or files to remote Ollama hosts without explicit opt-in.
 
 ---
 
-<a name="planned-features"></a>
+<a id="planned-features"></a>
 ## 🚀 Planned Features
 
 - 📦 Add a true non-interactive mode for CI usage and fully scripted routines.
 - 🎯 Allow repository filtering by name, root directory, or execution step.
-- 📊 Produce more structured final reporting for completed actions, skips, and errors.
+- 📊 Produce structured final reporting for completed actions, skips, and errors.
 - 🔌 Extend integrations beyond GitHub CLI for PR and release workflows.
 - ⚙️ Introduce configuration profiles to chain multiple execution strategies depending on the context.
 
 ---
 
-<a name="built-with"></a>
+<a id="built-with"></a>
 ### 🏗️ Built With
 
 * [![Python][Python.io]][Python-url]
@@ -90,12 +96,18 @@ Dev Tools is a Python CLI runner designed to automate local Git workflows across
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- GETTING STARTED -->
-<a name="getting-started"></a>
+<a id="getting-started"></a>
 # ✅ Getting Started
 
-This project runs locally on 🐍 Python and orchestrates Git repositories available on your machine. To use the full feature set, install `git`, `gh` for Pull Request steps, and Ollama only if you want AI-assisted message generation.
+<a id="prerequisites"></a>
+### 📋 Prerequisites
 
-<a name="installation"></a>
+- **Python 3.11+** with `venv` and `pip`
+- **Git** (`git`)
+- **GitHub CLI (`gh`)** authenticated for Pull Request creation, merge, and Renovate inspection
+- **Ollama** *(optional)* for AI-assisted commit/PR messages, code reviews, comment suggestions, and Renovate PR analysis
+
+<a id="installation"></a>
 ### 💻 Installation
 
 ```bash
@@ -113,13 +125,13 @@ python3 -m pip install -r requirements.txt
 
 # Set up environment variables
 cp .env.example .env
-# Update .env with your local repositories, branches and Ollama settings
+# Update .env with your local repositories, branches, templates path, and Ollama settings
 ```
 
-<a name="configuration"></a>
+<a id="configuration"></a>
 ### 🧩 Configuration
 
-`run.py` automatically loads a `.env` file from the project root when present. Environment variables already defined in your shell take precedence.
+[`run.py`](run.py) automatically loads a `.env` file from the project root when present (see [`.env.example`](.env.example)). Environment variables already defined in your shell take precedence.
 
 Minimal example:
 
@@ -127,21 +139,25 @@ Minimal example:
 DEVTOOLS_ROOT_DIRS=/home/you/code/pers:/home/you/code/bricolage
 DEVTOOLS_HEAD_BRANCH=staging
 DEVTOOLS_REMOTE=origin
+DEVTOOLS_TEMPLATES_DIR=/home/you/code/bricolage/dev-platform/templates
 OLLAMA_HOST=http://localhost:11434
 ```
 
-Useful variables:
+Key environment variables:
 
-- `DEVTOOLS_ROOT_DIRS`: root directories to scan.
-- `DEVTOOLS_HEAD_BRANCH`: integration branch targeted by auto-commits and merges.
-- `DEVTOOLS_BASE_BRANCH`: forces the base branch instead of using automatic resolution.
-- `DEVTOOLS_REMOTE`: default Git remote.
-- `ENABLE_OLLAMA`: fully enables or disables Ollama integration.
-- `OLLAMA_MAX_REVIEW_DIFF_CHARS`: maximum review diff size sent to Ollama. Default: `12000`.
-- `OLLAMA_MAX_REVIEW_FILE_CHARS`: maximum specific-file content size sent to Ollama. Default: `14000`.
-- `OLLAMA_ALLOW_REMOTE` and `OLLAMA_ALLOW_REMOTE_CONTEXT`: explicit opt-in for remote hosts.
+- `DEVTOOLS_ROOT_DIRS`: root directories to scan (separated by `:` on Linux/macOS or `;` on Windows).
+- `DEVTOOLS_HEAD_BRANCH`: integration branch targeted by auto-commits and merges (default: `staging`).
+- `DEVTOOLS_BASE_BRANCH`: forces a base branch instead of resolving `origin/HEAD` with `master` fallback.
+- `DEVTOOLS_REMOTE`: default Git remote (default: `origin`).
+- `DEVTOOLS_TEMPLATES_DIR`: canonical templates directory consumed by `[9] Governance & Templates` (default: `../dev-platform/templates`).
+- `DEVTOOLS_GIT_TIMEOUT` / `GH_PR_MERGE_TIMEOUT`: Git command timeout (`60s`) and PR merge confirmation timeout (`90s`).
+- `DEVTOOLS_NO_CLEAR`: set to `1` to disable screen-clearing transitions between workflows.
+- `ENABLE_OLLAMA`: `1` enabled, `0` disabled.
+- `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT`, `OLLAMA_NUM_CTX`: Ollama connection and model configuration.
+- `OLLAMA_MAX_REVIEW_DIFF_CHARS` (`12000`) & `OLLAMA_MAX_REVIEW_FILE_CHARS` (`14000`): context limits for review prompts.
+- `OLLAMA_ALLOW_REMOTE` & `OLLAMA_ALLOW_REMOTE_CONTEXT`: explicit security opt-in required to send diffs or summaries to a non-local Ollama host.
 
-<a name="usage"></a>
+<a id="usage"></a>
 ### ▶️ Usage
 
 ```bash
@@ -155,119 +171,128 @@ python3 run.py --prod
 python3 run.py --help
 ```
 
-Execution rules:
+Execution rules & command prompt:
 
-- `--dry-run` and `--prod` are mutually exclusive.
-- One of them is required.
-- The main menu lets you start Auto Commit, Merge, Review Code, Comment Code, Changelog, Sync, or Dependency Maintenance independently.
-- Auto Commit, Merge, and Dependency Maintenance first let you select a repository, then run only on that repository.
-- Review Code and Dependency Maintenance audit never modify source files.
-- Comment Code always previews suggestions and asks for confirmation before applying them.
-- In `--dry-run` mode, confirmed comments and report exports are simulated and no file or Git reference is mutated (`git fetch` is also skipped in `--dry-run`).
+- `--dry-run` and `--prod` are mutually exclusive; one of them is required.
+- At the `dev-tools>` prompt, enter a number (`1`–`9`, `q`) or an alias: `commit`, `merge`/`pr`, `review`, `comment`, `changelog`, `sync`, `maintenance`/`deps`/`bump`, `coverage`/`cov`, `templates`/`docs`/`license`, `quit`/`exit`.
+- Auto Commit and Merge let you pick a single repository; Dependency Maintenance and Code Coverage support both single-repository selection and `ALL`.
+- Review Code, Governance Audit, and Coverage Audit never modify source files.
+- In `--dry-run` mode, file writes, comments, template scaffolding, changelog updates, and report exports are simulated without mutating files or Git references (`git fetch` is also skipped).
 
-<a name="ai-code-workflows"></a>
+<a id="ai-code-workflows"></a>
 ### 🔎 AI Code Workflows
 
-Both workflows first ask you to select a repository and then a code scope:
+Both **`[3] Review Code`** and **`[4] Comment Code`** ask you to pick a repository and a code scope:
 
 - **Current changes**: unstaged worktree changes.
 - **Staged changes**: changes prepared for the next commit.
-- **Compare with a branch**: diff between a base branch and `HEAD`.
+- **Compare with branch**: diff between a base branch and `HEAD`.
 - **Specific commit/ref**: changes introduced by an older commit or Git ref.
-- **Specific file path**: current content and worktree diff for one repository-relative file.
+- **Specific file**: current content and worktree diff for one repository-relative file.
 
 #### Review Code
 
-Review Code sends the selected context to Ollama and generates a French explanation covering the purpose, technical context, important files, behavior, points to verify, and potential risks. This workflow is read-only.
+Sends the selected context to Ollama and generates a French explanation covering purpose, technical context, important files, behavior, points to check, and risks. Strictly read-only.
 
 #### Comment Code
 
-Comment Code asks Ollama for a small number of high-value source comments. Each suggestion includes a target file, a unique anchor, an insertion position, and the complete comment text.
+Proposes a concise set of high-value source comments (target file, unique anchor, placement, comment text, rationale), displays a full preview, and asks for confirmation (`Apply these comments to source files? (y/N)`) before writing. Application skips missing/ambiguous anchors, deduplicates existing comments, and blocks sensitive files, lockfiles, binaries, and paths outside the repository.
 
-Before writing anything, the CLI displays every suggestion and asks:
+<a id="changelog-workflow"></a>
+### 📝 Changelog & Tag Backfill
 
-```text
-Apply these comments to source files? (y/N)
-```
+Selecting **`[5] Changelog`** scans configured repositories and maintains [`CHANGELOG.md`](CHANGELOG.md) in **Keep a Changelog 1.1.0** + **SemVer 2.0.0** format:
 
-Application is intentionally conservative:
+- Maps Conventional Commits into standard sections (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`), routing security-related fixes (`cve`, `xss`, `csrf`, `vuln`, `security`, `sanitize`, `secret`) directly under `### Security`.
+- Migrates legacy changelog headers, normalizes/deduplicates entries, and computes the next SemVer label or `[Unreleased]` section automatically.
+- **Tag backfill**: when `CHANGELOG.md` is missing in a repository that already has `vX.Y.Z` SemVer tags, offers to backfill all historical release sections from Git tags with their original commit dates.
+- Safeguards commit & push by aborting if unrelated staged files are present.
 
-- Only supported source files already present in the selected context can be modified.
-- Sensitive files, lockfiles, binary assets, and paths outside the repository are rejected.
-- Missing or ambiguous anchors are skipped rather than guessed.
-- Existing identical comments are not inserted again.
-- Each suggestion is reported as applied, simulated, skipped, or failed.
-
-Ollama is local by default. Sending Git or file context to a remote Ollama host requires both `OLLAMA_ALLOW_REMOTE=1` and `OLLAMA_ALLOW_REMOTE_CONTEXT=1`.
-
-<a name="dependency-maintenance"></a>
+<a id="dependency-maintenance"></a>
 ### 🛡️ Dependency Maintenance
 
-Selecting **`[7] Dependency Maintenance`** and choosing a repository immediately displays a concise **Decision Dashboard** (project state, runtime alignment, open Renovate PRs with visual risk badges `🟢 AUCUN RISQUE`, `🟡 À VÉRIFIER`, `🔴 BREAKING CHANGE / BLOQUÉ`, and actionable recommendations), followed by 4 guided workflows:
+Selecting **`[7] Dependency Maintenance`** (single repository or `ALL`) renders a **Decision Dashboard** showing project state, runtime alignment, workspace lockfile drift, Mend lookup warnings, and open Renovate PRs with visual risk badges (`🟢 AUCUN RISQUE`, `🟡 À VÉRIFIER`, `🔴 BREAKING CHANGE / BLOQUÉ`), followed by 4 guided workflows:
 
-1. **`[1] 🚀 Déployer / Aligner Renovate`** *(Automated Project Onboarding)*:
-   - Switches to `staging` (after confirmation), generates or updates `renovate.json` inheriting `github>nlabrazi/dev-platform//configs/renovate/base` (automatically adding the `@nlabrazi` GitHub Packages private registry when detected), aligns CI/Docker runtimes (`Jenkinsfile`, `Dockerfile`), adapts `deploy.sh` to `uv pip install` when `.venv` has no `pip`, updates `.git/info/exclude`, and chains **Auto-Commit on `staging`** + **Promotion `staging → master/main`**.
-2. **`[2] ⚡ Traiter les PRs Renovate (Bump guidé)`**:
-   - Displays the French Ollama-assisted analysis for each open Renovate PR (breaking changes, project impacts, checks before merge), lets you merge safe PRs into `staging` (blocking any PR with `CI == FAIL`), pulls `staging`, runs local validations separating `PASS`, `FAIL`, `SKIPPED`, `PENDING`, and `UNKNOWN`, and offers `staging → base` promotion.
-3. **`[3] 🔍 Inspecter en détail & Exporter`**:
-   - Inspect any specific PR number with Ollama, view the full risk & rollback plan, display the detailed audit tables, or export the report to `<repo>-maintenance-audit.json` and `.md` (simulated in `--dry-run`).
-4. **`[4] 🩺 Checklist Production & Post-déploiement`**:
-   - Inspects `.venv` symlinks and `.venv-*-backup` directories (via `DEVTOOLS_PRODUCTION_DEPLOY_ROOT` or `DEVTOOLS_PRODUCTION_SSH_HOST`), displays the instant symlink rollback procedure, and keeps **`Scheduled jobs: PENDING VERIFICATION`** explicit until a real cron run is confirmed in **Sentinel**.
-   - Interrupted sessions are automatically tracked in `.git/devtools-maintenance-journal.json` (simulated in `--dry-run`) and resumed on next launch.
+1. **`[1] 🚀 Déployer / Aligner Renovate`**: switches to `staging` (after confirmation), generates or updates `renovate.json` extending `github>nlabrazi/dev-platform//configs/renovate/base`, aligns CI/Docker runtimes, auto-formats edited JSON with Biome when configured, adapts `deploy.sh` for `uv pip install` when needed, and chains **Auto-Commit** + **Promotion `staging → master/main`**.
+2. **`[2] ⚡ Traiter les PRs Renovate (Bump guidé)`**: displays French Ollama-assisted risk analysis per open PR, blocks merges when `CI == FAIL`, pulls `staging`, runs stack-aware local check/test validations separating `PASS`, `FAIL`, `SKIPPED`, `PENDING`, and `UNKNOWN`, and offers `staging → base` promotion.
+3. **`[3] 🔍 Inspecter en détail & Exporter`**: inspects any PR number with Ollama, displays rollback plans and detailed tables, or exports `<repo>-maintenance-audit.json` and `.md` (simulated in `--dry-run`).
+4. **`[4] 🩺 Checklist Production & Post-déploiement`**: inspects `.venv` symlinks and backup directories, displays instant rollback steps, tracks interrupted sessions in `.git/devtools-maintenance-journal.json`, and keeps `Scheduled jobs: PENDING VERIFICATION` explicit until confirmed in Sentinel.
 
-<a name="tests"></a>
+<a id="code-coverage"></a>
+### 📊 Code Coverage
+
+Selecting **`[8] Code Coverage`** opens a dedicated 4-action console across all discovered repositories (supporting JS/TS with `Vitest`, `Jest`, `node:test`, `Playwright`, `@nlabrazi/config-vitest`; Python; and Ruby):
+
+1. **`[1] Audit global`**: summarizes coverage readiness across repositories (`PRÊTS`, `À FINALISER`, `À INSTALLER`, `HORS SCOPE`).
+2. **`[2] Audit détaillé`**: shows installed versions, transitive coverage providers, detected runners, and E2E suites.
+3. **`[3] Lancer le coverage`**: runs the coverage suite for a selected repository or `ALL` measurable repositories.
+4. **`[4] Sécuriser les .gitignore`**: detects tracked coverage artefacts and appends missing ignore rules (`coverage/`, `htmlcov/`, `.coverage`, `lcov.info`, etc.) automatically.
+
+<a id="governance-and-templates"></a>
+### 📄 Governance & Templates
+
+Selecting **`[9] Governance & Templates`** consumes the canonical templates from `dev-platform/templates/` (via `DEVTOOLS_TEMPLATES_DIR`) and provides two actions:
+
+1. **`[1] Audit all repos`**: prints a governance table verifying `README.md` presence and valid license links, Keep a Changelog `CHANGELOG.md` compliance, `LICENSE` type (`mit` / `proprietary`), and `package.json` `"license"` alignment (`MIT` vs `UNLICENSED`).
+2. **`[2] Scaffold LICENSE/CHANGELOG/README for one repo`**: renders `LICENSE`, starter `CHANGELOG.md`, and/or `README.md` with visibility-aware shields (`public` vs `private`), license-aware Contributing/License sections, and strict placeholder validation (fully respecting `--dry-run`).
+
+<a id="tests"></a>
 ### 🧪 Tests
 
+The suite currently runs **237 unit tests** across `core/`, `utils/`, and `run.py`, and CI ([`Jenkinsfile`](Jenkinsfile)) enforces a **70% minimum coverage threshold**.
+
 ```bash
-# Run the full rich test runner
+# Run the full Rich test runner (237 tests)
 python3 -m tests
 
-# Run a targeted module
-python3 -m tests tests.test_commit
+# Run a targeted test module
+python3 -m tests tests.test_templates
 
 # Stop on first failure
 python3 -m tests --failfast
 
-# Standard unittest fallback
-python3 -m unittest -v
+# Standard unittest discovery
+python3 -m unittest discover -s tests -v
+
+# Run tests with coverage enforcement (matching CI)
+python3 -m coverage run --source=core,utils,run -m tests
+python3 -m coverage report --fail-under=70
 ```
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- CONTRIBUTING -->
-<a name="contributing"></a>
+<a id="contributing"></a>
 # 🙌 Contributing
 
-Contributions are welcome, especially on a tool that touches sensitive Git workflows. The recommended approach stays simple and traceable.
+Contributions are welcome, especially on a tool that orchestrates sensitive Git and maintenance workflows. Keep changes focused, documented, and backed by tests.
 
-To contribute:
-1. 🍴 Fork the repository
-2. 🔧 Create a dedicated branch (`git checkout -b feat/my-feature`)
-3. 💬 Commit your changes (`git commit -m "feat: add my feature"`)
-4. 🚀 Push your branch (`git push origin feat/my-feature`)
-5. 📨 Open a Pull Request
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feat/my-feature`)
+3. Commit using [Conventional Commits](https://www.conventionalcommits.org/) (`git commit -m "feat: add my feature"`)
+4. Run `python3 -m tests` and verify coverage before pushing
+5. Push your branch (`git push origin feat/my-feature`)
+6. Open a Pull Request
 
-If you change core behavior, add or update the related tests before opening the PR.
+See [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- LICENSE -->
-<a name="license"></a>
+<a id="license"></a>
 ### 📄 License
 
-This repository currently does not include an explicit license file.
-
-In practice, this means the code is not formally distributed under a declared open source license. If you want to clearly allow usage, modification, and redistribution, add a `LICENSE` file and then update this section.
+Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for full terms.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- CONTACT -->
-<a name="contact"></a>
+<a id="contact"></a>
 ### 📬 Contact
 
-- 👤 [GitHub Profile][github-url]
+- 💼 [LinkedIn][linkedin-url]
 - 📨 [Open an issue][issues-url]
-- 📁 [Project Repository](https://github.com/nlabrazi/dev-tools)
+- 🌐 [Portfolio](https://www.nabster.dev/)
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -280,18 +305,17 @@ In practice, this means the code is not formally distributed under a declared op
 [stars-url]: https://github.com/nlabrazi/dev-tools/stargazers
 [issues-shield]: https://img.shields.io/github/issues/nlabrazi/dev-tools.svg?style=for-the-badge
 [issues-url]: https://github.com/nlabrazi/dev-tools/issues
-[license-shield]: https://img.shields.io/badge/license-not%20specified-lightgrey.svg?style=for-the-badge
-[license-url]: #license
-[github-shield]: https://img.shields.io/badge/GitHub-nlabrazi-181717.svg?style=for-the-badge&logo=github&logoColor=white
-[github-url]: https://github.com/nlabrazi
-[product-screenshot]: public/assets/images/screenshot.png
-[Python.io]: https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54
+[license-shield]: https://img.shields.io/badge/license-MIT-green?style=for-the-badge
+[license-url]: LICENSE
+[linkedin-shield]: https://img.shields.io/badge/-LinkedIn-black.svg?style=for-the-badge&logo=linkedin&colorB=555
+[linkedin-url]: https://www.linkedin.com/in/nabil-labrazi/
+[Python.io]: https://img.shields.io/badge/Python_3.11+-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54
 [Python-url]: https://www.python.org/
-[Git.io]: https://img.shields.io/badge/git-F05032?style=for-the-badge&logo=git&logoColor=white
+[Git.io]: https://img.shields.io/badge/Git-F05032?style=for-the-badge&logo=git&logoColor=white
 [Git-url]: https://git-scm.com/
 [GitHubCLI.io]: https://img.shields.io/badge/GitHub%20CLI-181717?style=for-the-badge&logo=github&logoColor=white
 [GitHubCLI-url]: https://cli.github.com/
 [Ollama.io]: https://img.shields.io/badge/-Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white
 [Ollama-url]: https://ollama.com/
-[Rich.io]: https://img.shields.io/badge/Rich-FAA61A?style=for-the-badge&logo=rich
+[Rich.io]: https://img.shields.io/badge/Rich-FAA61A?style=for-the-badge&logo=rich&logoColor=white
 [Rich-url]: https://github.com/Textualize/rich
