@@ -239,10 +239,10 @@ Selecting **`[9] Governance & Templates`** consumes the canonical templates from
 <a id="tests"></a>
 ### 🧪 Tests
 
-The suite currently runs **237 unit tests** across `core/`, `utils/`, and `run.py`, and CI ([`Jenkinsfile`](Jenkinsfile)) enforces a **70% minimum coverage threshold**.
+The suite currently runs **240 unit tests** across `core/`, `utils/`, and `run.py`, and CI ([`Jenkinsfile`](Jenkinsfile)) enforces a **70% minimum coverage threshold**.
 
 ```bash
-# Run the full Rich test runner (237 tests)
+# Run the full Rich test runner (240 tests)
 python3 -m tests
 
 # Run a targeted test module
