@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from core.commit import (
     auto_commit_all_repos,
+    auto_commit_repository,
     commit_with_message,
     get_diff_content_cached,
     git_status_porcelain,
@@ -116,16 +117,57 @@ class CommitTargetTests(unittest.TestCase):
 
 class AutoCommitWorkflowTests(unittest.TestCase):
     def test_auto_commit_checks_only_the_selected_repository(self) -> None:
-        with patch("core.commit.os.path.isdir", return_value=True), patch(
-            "core.commit.iter_git_repositories",
-            return_value=[("repo", "/tmp/first/repo"), ("repo", "/tmp/second/repo")],
-        ), patch("core.commit.git_status_porcelain", return_value=[]) as status, patch(
-            "core.commit.console.print"
-        ), patch("core.commit.print"):
-            results = auto_commit_all_repos(["/tmp/root"], selected_repo_path="/tmp/second/repo")
+        with patch("core.commit.iter_git_repositories") as iter_repos, patch(
+            "core.commit.git_status_porcelain", return_value=[]
+        ) as status, patch("core.commit.console.print") as console_print, patch(
+            "core.commit.print"
+        ) as print_mock:
+            results = auto_commit_all_repos(["/tmp/first", "/tmp/second"], selected_repo_path="/tmp/second/repo")
 
         self.assertEqual(results, {"committed": 0, "pushed": 0})
+        iter_repos.assert_not_called()
+        console_print.assert_not_called()
+        output = " ".join(str(call.args[0]) for call in print_mock.call_args_list if call.args)
+        self.assertNotIn("Scanning repos", output)
+        self.assertNotIn("Scanning root directory", output)
+        self.assertIn("repo: Clean working tree", output)
         status.assert_called_once_with("/tmp/second/repo")
+
+    def test_auto_commit_repository_runs_directly_without_root_scan(self) -> None:
+        with patch("core.commit.iter_git_repositories") as iter_repos, patch(
+            "core.commit.git_status_porcelain", return_value=["M  file.py"]
+        ), patch(
+            "core.commit.resolve_auto_commit_target",
+            return_value=("origin", "staging"),
+        ), patch("core.commit.get_diff_content_cached", return_value="diff --git"), patch(
+            "core.commit.get_modified_files_names_cached",
+            return_value=["file.py"],
+        ), patch(
+            "core.commit.generate_commit_message",
+            return_value="fix: clean single-repo flow",
+        ), patch(
+            "core.commit.ask_yes_no",
+            side_effect=[True, False],
+        ), patch(
+            "core.commit.commit_with_message",
+            return_value="committed",
+        ) as commit_with_message, patch(
+            "core.commit.console.status",
+            return_value=nullcontext(),
+        ), patch("core.commit.console.print") as console_print, patch(
+            "core.commit.print"
+        ) as print_mock:
+            results = auto_commit_repository("/tmp/pers/nlabrazi", repo_name="nlabrazi")
+
+        self.assertEqual(results, {"committed": 1, "pushed": 0})
+        iter_repos.assert_not_called()
+        commit_with_message.assert_called_once_with("/tmp/pers/nlabrazi", "fix: clean single-repo flow")
+        all_output = " ".join(
+            str(call.args[0])
+            for call in (*console_print.call_args_list, *print_mock.call_args_list)
+            if call.args
+        )
+        self.assertNotIn("Scanning", all_output)
 
     def test_auto_commit_all_repos_skips_when_target_validation_fails(self) -> None:
         with patch("core.commit.os.path.isdir", return_value=True), patch(

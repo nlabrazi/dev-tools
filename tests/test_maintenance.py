@@ -959,7 +959,7 @@ class MaintenanceGitWorkflowIntegrationTests(unittest.TestCase):
         ), patch(
             "core.maintenance.detector.resolve_repo_base_branch",
             return_value=("master", "resolved"),
-        ), patch("core.maintenance.git_ops.auto_commit_all_repos") as mock_commit:
+        ), patch("core.maintenance.git_ops.auto_commit_repository") as mock_commit:
             res_blocked = run_maintenance_auto_commit("/tmp/root/repo", "repo", target_console=test_console)
         self.assertIsNone(res_blocked)
         mock_commit.assert_not_called()
@@ -972,12 +972,12 @@ class MaintenanceGitWorkflowIntegrationTests(unittest.TestCase):
             "core.maintenance.detector.resolve_repo_base_branch",
             return_value=("master", "resolved"),
         ), patch("core.maintenance.git_ops.ask_yes_no", return_value=True), patch(
-            "core.maintenance.git_ops.auto_commit_all_repos",
+            "core.maintenance.git_ops.auto_commit_repository",
             return_value={"committed": 1, "pushed": 1},
         ) as mock_commit:
             res_ok = run_maintenance_auto_commit("/tmp/root/repo", "repo", target_console=test_console)
         self.assertEqual(res_ok, {"committed": 1, "pushed": 1})
-        mock_commit.assert_called_once()
+        mock_commit.assert_called_once_with(str(Path("/tmp/root/repo").resolve()), repo_name="repo")
 
         # Promote blocked when worktree is dirty
         with patch(
@@ -986,7 +986,7 @@ class MaintenanceGitWorkflowIntegrationTests(unittest.TestCase):
         ), patch(
             "core.maintenance.detector.resolve_repo_base_branch",
             return_value=("master", "resolved"),
-        ), patch("core.maintenance.git_ops.merge_all_repos") as mock_merge:
+        ), patch("core.maintenance.git_ops.merge_repository") as mock_merge:
             prom_blocked = run_maintenance_promote_to_base("/tmp/root/repo", "repo", target_console=test_console)
         self.assertEqual(prom_blocked, "blocked")
         mock_merge.assert_not_called()
@@ -999,11 +999,11 @@ class MaintenanceGitWorkflowIntegrationTests(unittest.TestCase):
             "core.maintenance.detector.resolve_repo_base_branch",
             return_value=("master", "resolved"),
         ), patch("core.maintenance.git_ops.ask_yes_no", return_value=True), patch(
-            "core.maintenance.git_ops.merge_all_repos"
+            "core.maintenance.git_ops.merge_repository"
         ) as mock_merge:
             prom_ok = run_maintenance_promote_to_base("/tmp/root/repo", "repo", target_console=test_console)
         self.assertEqual(prom_ok, "executed")
-        mock_merge.assert_called_once()
+        mock_merge.assert_called_once_with(str(Path("/tmp/root/repo").resolve()), repo_name="repo")
 
     def test_automated_renovate_onboarding_workflow_handles_private_registry_and_branch_switch(self) -> None:
         buffer = io.StringIO()
