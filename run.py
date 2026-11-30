@@ -140,12 +140,12 @@ def section_title(title: str, emoji: str) -> None:
 
 
 def _handle_auto_commit(*, root_dirs: list[str], head_branch: str, **_: Any) -> None:
-    from core.commit import auto_commit_all_repos
+    from core.commit import auto_commit_repository
 
     section_title(f"Auto-Commit {head_branch}", "🔧")
     selected_repo = ask_action_repository(root_dirs, "Auto Commit")
     if selected_repo is not None:
-        auto_commit_all_repos(root_dirs, selected_repo_path=selected_repo[1])
+        auto_commit_repository(selected_repo[1], repo_name=selected_repo[0])
 
 
 def _handle_merge(*, root_dirs: list[str], base_branch_strategy: str, **_: Any) -> None:
@@ -155,7 +155,7 @@ def _handle_merge(*, root_dirs: list[str], base_branch_strategy: str, **_: Any) 
     console.print(ui_panel(f"Strategy: {base_branch_strategy}", title="Merge Target", compact=True))
     selected_repo = ask_action_repository(root_dirs, "Merge")
     if selected_repo is not None:
-        merge.main(root_dirs, selected_repo_path=selected_repo[1])
+        merge.merge_repository(selected_repo[1], repo_name=selected_repo[0])
 
 
 def _handle_review(*, root_dirs: list[str], **_: Any) -> None:

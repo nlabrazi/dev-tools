@@ -4,7 +4,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from core.commit import auto_commit_all_repos
+from core.commit import auto_commit_repository
 from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE
 from core.maintenance.analyzer import parse_dashboard_pending_update
 from core.maintenance.detector import inspect_git_state
@@ -26,7 +26,7 @@ from core.maintenance.reporter import (
     render_migration_application_result,
     render_proposed_changes_preview,
 )
-from core.merge import main as merge_all_repos
+from core.merge import merge_repository
 from core.sync import checkout_branch, ensure_local_branch_exists, pull_ff_only
 from utils.common import is_dry_run, run_command
 from utils.console import ask_yes_no, ui_panel
@@ -257,8 +257,7 @@ def run_maintenance_auto_commit(
     ):
         return None
 
-    parent_dir = str(Path(repo_path).resolve().parent)
-    return auto_commit_all_repos([parent_dir], selected_repo_path=str(Path(repo_path).resolve()))
+    return auto_commit_repository(str(Path(repo_path).resolve()), repo_name=repo_name)
 
 
 def run_maintenance_promote_to_base(
@@ -292,8 +291,7 @@ def run_maintenance_promote_to_base(
     ):
         return "skipped"
 
-    parent_dir = str(Path(repo_path).resolve().parent)
-    merge_all_repos([parent_dir], selected_repo_path=str(Path(repo_path).resolve()))
+    merge_repository(str(Path(repo_path).resolve()), repo_name=repo_name)
     return "dry-run" if is_dry_run() else "executed"
 
 

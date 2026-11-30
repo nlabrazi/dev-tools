@@ -422,7 +422,7 @@ class RunConfigTests(unittest.TestCase):
         run_review_workflow.assert_called_once_with(["/tmp/root"])
 
     def test_commit_and_merge_dispatch_only_the_selected_repository(self) -> None:
-        for choice, workflow in [("1", "core.commit.auto_commit_all_repos"), ("2", "core.merge.main")]:
+        for choice, workflow in [("1", "core.commit.auto_commit_repository"), ("2", "core.merge.merge_repository")]:
             with self.subTest(choice=choice), patch(
                 "core.repositories.iter_git_repositories",
                 side_effect=[[("api", "/tmp/first/api")], [("web", "/tmp/second/web")]],
@@ -437,12 +437,10 @@ class RunConfigTests(unittest.TestCase):
                 )
 
                 self.assertTrue(should_continue)
-                execute.assert_called_once_with(
-                    ["/tmp/first", "/tmp/second"], selected_repo_path="/tmp/second/web"
-                )
+                execute.assert_called_once_with("/tmp/second/web", repo_name="web")
 
     def test_commit_and_merge_return_without_action_when_selection_is_cancelled(self) -> None:
-        for choice, workflow in [("1", "core.commit.auto_commit_all_repos"), ("2", "core.merge.main")]:
+        for choice, workflow in [("1", "core.commit.auto_commit_repository"), ("2", "core.merge.merge_repository")]:
             with self.subTest(choice=choice), patch(
                 "core.repositories.iter_git_repositories",
                 return_value=[("api", "/tmp/api"), ("web", "/tmp/web")],
@@ -460,7 +458,7 @@ class RunConfigTests(unittest.TestCase):
                 execute.assert_not_called()
 
     def test_commit_and_merge_handle_no_repositories_without_action(self) -> None:
-        for choice, workflow in [("1", "core.commit.auto_commit_all_repos"), ("2", "core.merge.main")]:
+        for choice, workflow in [("1", "core.commit.auto_commit_repository"), ("2", "core.merge.merge_repository")]:
             with self.subTest(choice=choice), patch(
                 "core.repositories.iter_git_repositories", return_value=[]
             ), patch("run.Prompt.ask") as prompt, patch(workflow) as execute, patch(

@@ -410,7 +410,25 @@ def create_and_merge_pr(path: str, repo_name: str, base_branch: str | None = Non
         print(f"⚠️  Auto-sync of '{DEFAULT_HEAD_BRANCH}' skipped/failed for {repo_name}: {e}")
 
 
+def merge_repository(path: str, repo_name: str | None = None) -> None:
+    repo = repo_name or os.path.basename(os.path.normpath(path))
+    base_branch, resolution = resolve_merge_base_branch(path)
+    if not base_branch:
+        print(f"⚠️  {repo}: {resolution}.")
+        return
+
+    if repo_has_branch_diff(path, base_branch):
+        print(f"📦 [bold green]Found pending merge for {repo}[/]: {DEFAULT_HEAD_BRANCH} → {base_branch}")
+        create_and_merge_pr(path, repo, base_branch)
+    else:
+        print(f"✔️  [bold dark_orange]{repo}[/]: {DEFAULT_HEAD_BRANCH} is up to date with {base_branch}.")
+
+
 def main(root_dirs: list[str] = ROOT_DIRS, *, selected_repo_path: str | None = None) -> None:
+    if selected_repo_path is not None:
+        merge_repository(selected_repo_path)
+        return
+
     print(f"\n🔄 Scanning for repos with pending {DEFAULT_HEAD_BRANCH} → base branch merges\n")
 
     for root_dir in root_dirs:
@@ -423,18 +441,7 @@ def main(root_dirs: list[str] = ROOT_DIRS, *, selected_repo_path: str | None = N
         found_repos = False
         for repo, path in iter_git_repositories(root_dir):
             found_repos = True
-            if selected_repo_path is not None and path != selected_repo_path:
-                continue
-            base_branch, resolution = resolve_merge_base_branch(path)
-            if not base_branch:
-                print(f"⚠️  {repo}: {resolution}.")
-                continue
-
-            if repo_has_branch_diff(path, base_branch):
-                print(f"📦 [bold green]Found pending merge for {repo}[/]: {DEFAULT_HEAD_BRANCH} → {base_branch}")
-                create_and_merge_pr(path, repo, base_branch)
-            else:
-                print(f"✔️  [bold dark_orange]{repo}[/]: {DEFAULT_HEAD_BRANCH} is up to date with {base_branch}.")
+            merge_repository(path, repo)
 
         if not found_repos:
             print(f"⚠️  No repositories found in {root_dir}")

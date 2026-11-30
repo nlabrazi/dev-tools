@@ -13,6 +13,7 @@ from core.merge import (
     get_pr_status,
     main,
     merge_pr_with_retry,
+    merge_repository,
     repo_has_branch_diff,
     resolve_merge_base_branch,
     sync_head_branch_after_merge,
@@ -23,19 +24,44 @@ from core.merge import (
 
 class MergeSelectionTests(unittest.TestCase):
     def test_merge_checks_and_processes_only_the_selected_repository(self) -> None:
-        with patch("core.merge.os.path.isdir", return_value=True), patch(
-            "core.merge.iter_git_repositories",
-            return_value=[("repo", "/tmp/first/repo"), ("repo", "/tmp/second/repo")],
-        ), patch(
+        with patch("core.merge.iter_git_repositories") as iter_repos, patch(
             "core.merge.resolve_merge_base_branch", return_value=("main", "resolved")
         ) as resolve, patch("core.merge.repo_has_branch_diff", return_value=True) as has_diff, patch(
             "core.merge.create_and_merge_pr"
-        ) as merge, patch("core.merge.console.print"), patch("core.merge.print"):
-            main(["/tmp/root"], selected_repo_path="/tmp/second/repo")
+        ) as merge, patch("core.merge.console.print") as console_print, patch(
+            "core.merge.print"
+        ) as print_mock:
+            main(["/tmp/first", "/tmp/second"], selected_repo_path="/tmp/second/repo")
 
+        iter_repos.assert_not_called()
+        console_print.assert_not_called()
+        output = " ".join(str(call.args[0]) for call in print_mock.call_args_list if call.args)
+        self.assertNotIn("Scanning for repos", output)
+        self.assertNotIn("Scanning root directory", output)
         resolve.assert_called_once_with("/tmp/second/repo")
         has_diff.assert_called_once_with("/tmp/second/repo", "main")
         merge.assert_called_once_with("/tmp/second/repo", "repo", "main")
+
+    def test_merge_repository_handles_pending_up_to_date_and_unresolved_base(self) -> None:
+        with patch(
+            "core.merge.resolve_merge_base_branch",
+            side_effect=[("master", "resolved"), ("master", "resolved"), (None, "no base")],
+        ), patch("core.merge.repo_has_branch_diff", side_effect=[True, False]), patch(
+            "core.merge.create_and_merge_pr"
+        ) as create_pr, patch("core.merge.console.print") as console_print, patch(
+            "core.merge.print"
+        ) as print_mock:
+            merge_repository("/tmp/pers/nlabrazi", repo_name="nlabrazi")
+            merge_repository("/tmp/pers/nlabrazi/", repo_name=None)
+            merge_repository("/tmp/pers/other")
+
+        create_pr.assert_called_once_with("/tmp/pers/nlabrazi", "nlabrazi", "master")
+        console_print.assert_not_called()
+        output = " ".join(str(call.args[0]) for call in print_mock.call_args_list if call.args)
+        self.assertIn("Found pending merge for nlabrazi", output)
+        self.assertIn("up to date with master", output)
+        self.assertIn("other: no base.", output)
+        self.assertNotIn("Scanning", output)
 
 
 class MergeDryRunTests(unittest.TestCase):
