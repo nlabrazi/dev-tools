@@ -243,6 +243,42 @@ class CoverageCoreTests(unittest.TestCase):
         self.assertTrue(ask_repo.call_args.kwargs["allow_all"])
         run_all.assert_called_once_with([p1, p2])
 
+    def test_run_repo_coverage_executes_argv_without_shell_and_chains_and_steps(self) -> None:
+        buffer = io.StringIO()
+        test_console = Console(file=buffer, force_terminal=False, color_system=None, width=120)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = Project(path=root)
+            p.units = [Unit(rel=Path("."), stack="unittest", tests=2, status=OK, how="coverage run")]
+
+            ok_proc = type("Proc", (), {"returncode": 0})()
+            with patch("core.coverage.subprocess.run", return_value=ok_proc) as mock_run:
+                result = run_repo_coverage(p, skip_confirm=True, target_console=test_console)
+
+        self.assertTrue(result)
+        self.assertEqual(mock_run.call_count, 2)
+        first_call, second_call = mock_run.call_args_list
+        self.assertIsInstance(first_call.args[0], list)
+        self.assertEqual(first_call.args[0][1:4], ["-m", "coverage", "run"])
+        self.assertEqual(second_call.args[0][1:], ["-m", "coverage", "report"])
+        self.assertNotIn("shell", first_call.kwargs)
+        self.assertNotIn("shell", second_call.kwargs)
+
+    def test_run_repo_coverage_stops_chained_steps_on_failure(self) -> None:
+        buffer = io.StringIO()
+        test_console = Console(file=buffer, force_terminal=False, color_system=None, width=120)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = Project(path=root)
+            p.units = [Unit(rel=Path("."), stack="unittest", tests=2, status=OK, how="coverage run")]
+
+            fail_proc = type("Proc", (), {"returncode": 1})()
+            with patch("core.coverage.subprocess.run", return_value=fail_proc) as mock_run:
+                result = run_repo_coverage(p, skip_confirm=True, target_console=test_console)
+
+        self.assertFalse(result)
+        self.assertEqual(mock_run.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

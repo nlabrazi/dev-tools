@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -574,6 +575,16 @@ def resolve_project_coverage_command(project: Project) -> tuple[str, Path] | Non
     return resolve_unit_coverage_command(project, project.measured[0])
 
 
+def _parse_command_steps(cmd: str) -> list[list[str]]:
+    """Split a coverage command string (optionally chained with '&&') into argv lists."""
+    steps: list[list[str]] = []
+    for segment in cmd.split('&&'):
+        tokens = shlex.split(segment.strip())
+        if tokens:
+            steps.append(tokens)
+    return steps
+
+
 def run_repo_coverage(
     project: Project,
     *,
@@ -622,12 +633,24 @@ def run_repo_coverage(
     for unit, cmd, cwd in commands:
         out.print(f"\n[bold cyan]Lancement de « {cmd} » ({rel_str(unit.rel)})...[/]\n")
         try:
-            proc = subprocess.run(cmd, cwd=str(cwd), shell=True, check=False)
-            if proc.returncode != 0:
-                all_ok = False
-        except OSError as err:
-            out.print(f"[bold red]Erreur d'exécution : {err}[/]")
+            steps = _parse_command_steps(cmd)
+        except ValueError as err:
+            out.print(f"[bold red]Commande invalide : {err}[/]")
             all_ok = False
+            continue
+        if not steps:
+            all_ok = False
+            continue
+        for step in steps:
+            try:
+                proc = subprocess.run(step, cwd=str(cwd), check=False)
+                if proc.returncode != 0:
+                    all_ok = False
+                    break
+            except OSError as err:
+                out.print(f"[bold red]Erreur d'exécution : {err}[/]")
+                all_ok = False
+                break
     return all_ok
 
 
