@@ -69,13 +69,14 @@ from core.maintenance.reporter import (
 )
 from core.maintenance.validator import run_migration_validations
 from utils.console import (
+    ask_console_command,
     ask_yes_no,
     clear_screen,
-    resolve_console_command,
     ui_banner,
     ui_command_bar,
     ui_panel,
     ui_table,
+    wait_for_menu,
 )
 
 console = Console()
@@ -277,7 +278,7 @@ def audit_repository(
 
 
 def render_maintenance_menu(repo_name: str) -> None:
-    """Single-line retro command bar (use '?' or 'help' for the detailed command table)."""
+    """Compact command bar (use '?' or 'help' for the detailed command table)."""
     console.print()
     console.print(f"  {ui_command_bar(MAINTENANCE_COMMAND_ITEMS)}")
 
@@ -287,9 +288,9 @@ def render_maintenance_help(repo_name: str) -> None:
         title=f"Aide Commandes · {repo_name}",
         caption="Tapez le chiffre ou la commande texte directement au prompt (ex: bump, check, prod, q).",
     )
-    table.add_column("Touche", justify="center", style="bold bright_yellow", no_wrap=True)
-    table.add_column("Commande", style="bold bright_green", no_wrap=True)
-    table.add_column("Description", style="white")
+    table.add_column("Touche", justify="center", style="bold cyan", no_wrap=True)
+    table.add_column("Commande", style="bold", no_wrap=True)
+    table.add_column("Description", style="default")
     table.add_row("1", "renovate", "Aligner renovate.json (preset Dev Platform), CI/deploy.sh, commiter & promouvoir.")
     table.add_row("2", "bump", "Lister les MAJ (npm, workspaces, Renovate), appliquer sur staging, formater Biome, tester & promouvoir.")
     table.add_row("t", "check / test", "Lancer immédiatement les checks & tests locaux (Biome, Vitest/Node, Pytest, RSpec).")
@@ -302,25 +303,12 @@ def render_maintenance_help(repo_name: str) -> None:
 
 
 def ask_maintenance_action(repo_name: str = "maintenance") -> str:
-    """Retro interactive command prompt (e.g. `argandici> `) accepting keys or text commands."""
-    prompt_label = f"\n[bold bright_yellow]{repo_name}[/][bold bright_green]>[/]"
-    while True:
-        raw = Prompt.ask(
-            prompt_label,
-            default="q",
-            show_default=False,
-        )
-        resolved = resolve_console_command(
-            raw,
-            valid_choices=MAINTENANCE_MENU_CHOICES,
-            aliases=MAINTENANCE_COMMAND_ALIASES,
-            default="q",
-        )
-        if resolved is not None:
-            return resolved
-        console.print(
-            f"  [bright_yellow]Commande inconnue '{raw.strip()}'. Tapez [bold]?[/bold] pour l'aide ou [bold]q[/bold] pour revenir.[/]"
-        )
+    return ask_console_command(
+        repo_name,
+        valid_choices=MAINTENANCE_MENU_CHOICES,
+        aliases=MAINTENANCE_COMMAND_ALIASES,
+        target_console=console,
+    )
 
 
 def _audit_with_progress(
@@ -381,11 +369,11 @@ def _prompt_update_selection(
     out.print()
     table = ui_table(title=title, caption=caption)
     table.add_column("#", justify="right", style="cyan", no_wrap=True)
-    table.add_column(item_label, style="bold white")
+    table.add_column(item_label, style="bold")
     table.add_column(current_label, style="dim")
     table.add_column("Cible", style="bold green")
     table.add_column("Type", justify="center")
-    table.add_column("Risque", style="white")
+    table.add_column("Risque", style="default")
 
     for idx, upd in enumerate(updates, start=1):
         if upd.package.startswith("@nlabrazi/"):
@@ -459,7 +447,7 @@ def run_guided_pr_bump_workflow(
             item_label="Paquet",
             title=f"Mises à jour disponibles sur staging · {repo_name}",
             caption="Détectées via le Dependency Dashboard Renovate et npm outdated (0 branche créée).",
-            prompt_text="\n[bold white]Mode de bump sur staging (1=Toutes les sûres, 2=Choisir paquet par paquet, 3=Tout inclure, q=Annuler)[/]",
+            prompt_text="\n[bold]Mode de bump sur staging (1=Toutes les sûres, 2=Choisir paquet par paquet, 3=Tout inclure, q=Annuler)[/]",
             confirm_text_template="Mettre à jour {package} ({from_version} → {to_version}, {update_type}) sur staging ?",
             current_label="Actuel",
             target_console=out,
@@ -565,7 +553,7 @@ def run_ruby_gem_bump_workflow(
         item_label="Gem",
         title=f"Gems Ruby à mettre à jour sur staging · {repo_name}",
         caption="Détectées via bundle outdated (directes + transitives dans Gemfile.lock, 0 branche créée).",
-        prompt_text="\n[bold white]Mode de bump Gems sur staging (1=Toutes les sûres, 2=Choisir gem par gem, 3=Tout inclure, q=Annuler)[/]",
+        prompt_text="\n[bold]Mode de bump Gems sur staging (1=Toutes les sûres, 2=Choisir gem par gem, 3=Tout inclure, q=Annuler)[/]",
         confirm_text_template="Mettre à jour la gem {package} ({from_version} → {to_version}, {update_type}) sur staging ?",
         current_label="Installée",
         target_console=out,
@@ -620,7 +608,7 @@ def run_dependency_maintenance_for_all_repos(
         return []
 
     total = len(repositories)
-    clear_screen(out, label="Dependency Maintenance · ALL")
+    clear_screen(out)
     out.print(
         ui_banner(
             "Dependency Maintenance · ALL",
@@ -647,7 +635,7 @@ def run_dependency_maintenance_for_all_repos(
 
         reports.append(report)
 
-    clear_screen(out, label="Bilan Global · ALL")
+    clear_screen(out)
     render_all_repos_maintenance_summary(
         reports,
         failed_repos=failed_repos,
@@ -657,9 +645,11 @@ def run_dependency_maintenance_for_all_repos(
 
 
 def run_dependency_maintenance_for_repo(repo_name: str, repo_path: str) -> None:
+    clear_screen(console)
+    console.print(ui_banner(f"Maintenance · {repo_name}"))
     existing_journal = load_maintenance_journal(repo_path, repo_name)
     last_report = _audit_with_progress(repo_path, repo_name, include_ollama_analysis=True)
-    clear_screen(console, label=f"Maintenance · {repo_name}")
+    clear_screen(console)
     if existing_journal is not None and not existing_journal.is_complete:
         render_maintenance_journal(existing_journal, target_console=console)
     render_project_dashboard(last_report, target_console=console)
@@ -678,162 +668,164 @@ def run_dependency_maintenance_for_repo(repo_name: str, repo_path: str) -> None:
         if choice == "q":
             break
 
-        if choice == "?":
-            render_maintenance_help(repo_name)
-            continue
-
-        if choice == "t":
-            val_report = run_migration_validations(last_report, execute_local_tests=True)
-            render_validation_report(val_report, target_console=console)
-            continue
-
+        clear_screen(console)
         if choice == "r":
             last_report = _audit_with_progress(repo_path, repo_name, include_ollama_analysis=True)
-            clear_screen(console, label=f"Maintenance · {repo_name}")
             render_project_dashboard(last_report, target_console=console)
             continue
 
-        if choice == "1":
-            status = run_renovate_onboarding_workflow(
-                repo_path,
-                repo_name,
-                last_report,
-                target_console=console,
-            )
-            record_maintenance_step(
-                repo_path,
-                repo_name,
-                "onboarding",
-                status.upper(),
-                details="Onboarding & alignement Renovate",
-                pending_actions=last_report.reservations,
-            )
-            continue
+        _run_maintenance_action(choice, repo_path, repo_name, last_report)
+        if clear_screen(console):
+            render_project_dashboard(last_report, target_console=console)
 
-        if choice == "2":
-            bump_status = run_guided_pr_bump_workflow(
-                repo_path,
-                repo_name,
-                last_report,
-                target_console=console,
-            )
-            record_maintenance_step(
-                repo_path,
-                repo_name,
-                "bump",
-                bump_status.upper(),
-                details=f"{len(last_report.open_prs)} PR(s) examinée(s)",
-                pending_actions=last_report.reservations,
-            )
-            continue
 
-        if choice == "3":
-            sub = Prompt.ask(
-                "[bold white]Inspection (1=Analyser un n° de PR précis, 2=Risques & Plan de migration, 3=Audit complet détaillé, 4=Exporter .md/.json, b=Retour)[/]",
-                choices=["1", "2", "3", "4", "b"],
-                default="2",
-                show_choices=False,
-            ).lower()
-            if sub == "1":
-                raw_pr = Prompt.ask("[bold white]Numéro de Pull Request à analyser[/]").strip().lstrip("#")
-                if not raw_pr.isdigit():
-                    console.print(
-                        ui_panel(
-                            f"Numéro de PR invalide '{raw_pr}'.",
-                            title="Entrée Invalide",
-                            tone="warning",
-                            compact=True,
-                        )
-                    )
-                    continue
-                pr_number = int(raw_pr)
-                pr_info = inspect_single_renovate_pr(
-                    repo_path,
-                    repo_name,
-                    pr_number,
-                    last_report.env_matrix,
-                    last_report.renovate_config,
-                )
-                if pr_info is None:
-                    console.print(
-                        ui_panel(
-                            f"Impossible de récupérer la PR #{pr_number} via GitHub CLI.",
-                            title="PR Introuvable",
-                            tone="danger",
-                            compact=True,
-                        )
-                    )
-                    continue
-                clear_screen(console, label=f"PR #{pr_number} · {repo_name}")
-                render_renovate_pr_analysis(pr_info, target_console=console)
-            elif sub == "2":
-                clear_screen(console, label=f"Plan de migration · {repo_name}")
-                render_risk_assessments(last_report.risk_assessments, target_console=console)
-                if last_report.migration_plan is not None:
-                    render_migration_plan(last_report.migration_plan, target_console=console)
-            elif sub == "3":
-                clear_screen(console, label=f"Audit complet · {repo_name}")
-                render_audit_report(last_report, target_console=console)
-            elif sub == "4":
-                exp_status, paths = save_audit_report(last_report)
-                record_maintenance_step(
-                    repo_path,
-                    repo_name,
-                    "export",
-                    exp_status.upper(),
-                    details=", ".join(paths),
-                )
-                tone = "success" if exp_status == "saved" else "info"
-                label = "Fichiers exportés" if exp_status == "saved" else "Simulation dry-run (aucun fichier écrit)"
+def _run_maintenance_action(choice: str, repo_path: str, repo_name: str, last_report: AuditReport) -> None:
+    if choice == "?":
+        render_maintenance_help(repo_name)
+
+    elif choice == "t":
+        val_report = run_migration_validations(last_report, execute_local_tests=True)
+        render_validation_report(val_report, target_console=console)
+
+    elif choice == "1":
+        status = run_renovate_onboarding_workflow(
+            repo_path,
+            repo_name,
+            last_report,
+            target_console=console,
+        )
+        record_maintenance_step(
+            repo_path,
+            repo_name,
+            "onboarding",
+            status.upper(),
+            details="Onboarding & alignement Renovate",
+            pending_actions=last_report.reservations,
+        )
+
+    elif choice == "2":
+        bump_status = run_guided_pr_bump_workflow(
+            repo_path,
+            repo_name,
+            last_report,
+            target_console=console,
+        )
+        record_maintenance_step(
+            repo_path,
+            repo_name,
+            "bump",
+            bump_status.upper(),
+            details=f"{len(last_report.open_prs)} PR(s) examinée(s)",
+            pending_actions=last_report.reservations,
+        )
+
+    elif choice == "3":
+        sub = Prompt.ask(
+            "[bold]Inspection (1=Analyser un n° de PR précis, 2=Risques & Plan de migration, 3=Audit complet détaillé, 4=Exporter .md/.json, b=Retour)[/]",
+            choices=["1", "2", "3", "4", "b"],
+            default="2",
+            show_choices=False,
+        ).lower()
+        if sub == "b":
+            return
+        if sub == "1":
+            raw_pr = Prompt.ask("[bold]Numéro de Pull Request à analyser[/]").strip().lstrip("#")
+            if not raw_pr.isdigit():
                 console.print(
                     ui_panel(
-                        f"{label} :\n" + "\n".join(f"- {p}" for p in paths),
-                        title="Export du Rapport",
-                        tone=tone,
+                        f"Numéro de PR invalide '{raw_pr}'.",
+                        title="Entrée Invalide",
+                        tone="warning",
                         compact=True,
                     )
                 )
-            continue
-
-        if choice == "4":
-            prod_info = last_report.production_info or inspect_production_environment(repo_name)
-            render_production_environment_info(prod_info, target_console=console)
-            checklist = prepare_deployment_and_rollback(last_report, prod_info)
-            render_deployment_checklist(checklist, target_console=console)
-            sentinel_ok = ask_yes_no(
-                "Une exécution réelle du cron a-t-elle été confirmée au vert dans Sentinel après déploiement ?",
-                default="n",
-            )
-            post_report = verify_post_deployment(
+                wait_for_menu(console, "Maintenance")
+                return
+            pr_number = int(raw_pr)
+            pr_info = inspect_single_renovate_pr(
+                repo_path,
                 repo_name,
-                prod_info,
-                sentinel_cron_verified=sentinel_ok,
+                pr_number,
+                last_report.env_matrix,
+                last_report.renovate_config,
             )
-            render_post_deploy_verification(post_report, target_console=console)
+            if pr_info is None:
+                console.print(
+                    ui_panel(
+                        f"Impossible de récupérer la PR #{pr_number} via GitHub CLI.",
+                        title="PR Introuvable",
+                        tone="danger",
+                        compact=True,
+                    )
+                )
+                wait_for_menu(console, "Maintenance")
+                return
+            render_renovate_pr_analysis(pr_info, target_console=console)
+        elif sub == "2":
+            render_risk_assessments(last_report.risk_assessments, target_console=console)
+            if last_report.migration_plan is not None:
+                render_migration_plan(last_report.migration_plan, target_console=console)
+        elif sub == "3":
+            render_audit_report(last_report, target_console=console)
+        elif sub == "4":
+            exp_status, paths = save_audit_report(last_report)
             record_maintenance_step(
                 repo_path,
                 repo_name,
-                "production_check",
-                post_report.overall_status,
-                details=f"Scheduled jobs: {post_report.scheduled_jobs_status}",
-                pending_actions=post_report.notes,
-                is_complete=sentinel_ok and checklist.ready_to_deploy,
+                "export",
+                exp_status.upper(),
+                details=", ".join(paths),
             )
-            continue
+            tone = "success" if exp_status == "saved" else "info"
+            label = "Fichiers exportés" if exp_status == "saved" else "Simulation dry-run (aucun fichier écrit)"
+            console.print(
+                ui_panel(
+                    f"{label} :\n" + "\n".join(f"- {p}" for p in paths),
+                    title="Export du Rapport",
+                    tone=tone,
+                    compact=True,
+                )
+            )
 
-        if choice == "5":
-            gem_status = run_ruby_gem_bump_workflow(
-                repo_path,
-                repo_name,
-                last_report,
-                target_console=console,
-            )
-            record_maintenance_step(
-                repo_path,
-                repo_name,
-                "bump_gems",
-                gem_status.upper(),
-                details="Bump des gems Ruby/Rails via Bundler",
-                pending_actions=last_report.reservations,
-            )
-            continue
+    elif choice == "4":
+        prod_info = last_report.production_info or inspect_production_environment(repo_name)
+        render_production_environment_info(prod_info, target_console=console)
+        checklist = prepare_deployment_and_rollback(last_report, prod_info)
+        render_deployment_checklist(checklist, target_console=console)
+        sentinel_ok = ask_yes_no(
+            "Une exécution réelle du cron a-t-elle été confirmée au vert dans Sentinel après déploiement ?",
+            default="n",
+        )
+        post_report = verify_post_deployment(
+            repo_name,
+            prod_info,
+            sentinel_cron_verified=sentinel_ok,
+        )
+        render_post_deploy_verification(post_report, target_console=console)
+        record_maintenance_step(
+            repo_path,
+            repo_name,
+            "production_check",
+            post_report.overall_status,
+            details=f"Scheduled jobs: {post_report.scheduled_jobs_status}",
+            pending_actions=post_report.notes,
+            is_complete=sentinel_ok and checklist.ready_to_deploy,
+        )
+
+    elif choice == "5":
+        gem_status = run_ruby_gem_bump_workflow(
+            repo_path,
+            repo_name,
+            last_report,
+            target_console=console,
+        )
+        record_maintenance_step(
+            repo_path,
+            repo_name,
+            "bump_gems",
+            gem_status.upper(),
+            details="Bump des gems Ruby/Rails via Bundler",
+            pending_actions=last_report.reservations,
+        )
+
+    wait_for_menu(console, "Maintenance")

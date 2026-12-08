@@ -1,8 +1,6 @@
 import os
 import time
 
-from rich import print
-from rich.console import Console
 
 from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE, ROOT_DIRS, resolve_repo_base_branch
 from core.formatters import safe_parse_json
@@ -10,7 +8,7 @@ from core.pr_message import generate_pr_text
 from core.repositories import iter_git_repositories
 from utils.common import env_int, is_dry_run, run_command
 from utils.git import git_command, git_command_checked, git_output
-from utils.console import ask_yes_no
+from utils.console import ask_yes_no, console, print_status, reveal_text
 from core.versioning import (
     compute_next_version,
     determine_bump_from_commits,
@@ -18,7 +16,6 @@ from core.versioning import (
     get_last_semver_tag,
 )
 
-console = Console()
 
 
 def get_current_branch(path: str) -> str:
@@ -77,8 +74,8 @@ def sync_head_branch_after_merge(repo_path: str, repo_name: str, base_branch: st
         return True
 
     if is_dry_run():
-        print(
-            f"🧪 Dry-run: would fast-forward '{DEFAULT_HEAD_BRANCH}' to "
+        print_status(
+            f"Dry-run: would fast-forward '{DEFAULT_HEAD_BRANCH}' to "
             f"'{DEFAULT_REMOTE}/{base_branch}' and push for {repo_name}."
         )
         return True
@@ -98,9 +95,10 @@ def sync_head_branch_after_merge(repo_path: str, repo_name: str, base_branch: st
         ["push", DEFAULT_REMOTE, DEFAULT_HEAD_BRANCH],
         context=f"push {DEFAULT_REMOTE}/{DEFAULT_HEAD_BRANCH}",
     )
-    print(
-        f"✅ Synced [bold cyan]{DEFAULT_HEAD_BRANCH}[/] fast-forward with "
-        f"[bold green]{DEFAULT_REMOTE}/{base_branch}[/] for {repo_name} (0 ahead / 0 behind)."
+    print_status(
+        f"Synced {DEFAULT_HEAD_BRANCH} fast-forward with "
+        f"{DEFAULT_REMOTE}/{base_branch} for {repo_name} (0 ahead / 0 behind).",
+        "success",
     )
     return True
 
@@ -219,14 +217,14 @@ def merge_pr_with_retry(repo_path: str, repo_name: str, pr_number: str, max_atte
         # Decide if we retry
         is_transient = any(marker in lower for marker in transient_markers)
         if not is_transient:
-            print(f"❌ Failed to merge PR for {repo_name} (non-transient). Reason:\n{combined}")
+            print_status(f"Failed to merge PR for {repo_name} (non-transient). Reason:\n{combined}", "danger")
             return False
 
         wait_s = min(2 * attempt, 12)  # 2s, 4s, 6s... capped
-        print(f"⏳ PR not ready yet for {repo_name} (attempt {attempt}/{max_attempts}). Retrying in {wait_s}s...")
+        print_status(f"PR not ready for {repo_name} (attempt {attempt}/{max_attempts}). Retrying in {wait_s}s.", "warning")
         time.sleep(wait_s)
 
-    print(f"❌ Failed to merge PR for {repo_name} after {max_attempts} attempts (still transient).")
+    print_status(f"Failed to merge PR for {repo_name} after {max_attempts} attempts (still transient).", "danger")
     return False
 
 
@@ -239,14 +237,15 @@ def wait_for_pr_merge(repo_path: str, repo_name: str, pr_number: str, timeout_se
             if status.get("state") == "MERGED" or status.get("mergedAt"):
                 return True
             if status.get("state") == "CLOSED":
-                print(f"❌ PR #{pr_number} for {repo_name} is closed without merge.")
+                print_status(f"PR #{pr_number} for {repo_name} is closed without merge.", "danger")
                 return False
 
         time.sleep(5)
 
-    print(
-        f"⏭️ PR #{pr_number} for {repo_name} is not merged yet. "
-        "Release sync/tagging skipped until the merge is effective."
+    print_status(
+        f"PR #{pr_number} for {repo_name} is not merged yet. "
+        "Release sync/tagging skipped until the merge is effective.",
+        "warning",
     )
     return False
 
@@ -261,16 +260,16 @@ def tag_release_interactive(repo_path: str, repo_name: str, commit_summary: str)
     auto_bump = determine_bump_from_commits(commit_summary)
     suggested = compute_next_version(repo_path, auto_bump, default_first="v0.1.0")
 
-    print(f"\n🏷️  Versioning for [bold green]{repo_name}[/]")
-    print(f"Last tag: {last_tag or '(none)'}")
-    print(
+    console.print(f"\nVersioning · {repo_name}", style="bold", markup=False)
+    console.print(f"Last tag: {last_tag or '(none)'}")
+    console.print(
         "Choose bump: "
         "[bold red]major[/] / "
         "[bold yellow]minor[/] / "
-        "[bold green]patch[/]"
+        "[bold]patch[/]"
     )
-    print(f"Auto suggestion: [bold cyan]{auto_bump}[/]")
-    print(f"Suggested next tag: [bold magenta]{suggested}[/]")
+    console.print(f"Auto suggestion: [bold cyan]{auto_bump}[/]")
+    console.print(f"Suggested next tag: [bold magenta]{suggested}[/]")
 
     choice = input("👉 Choose bump (major/minor/patch) or press Enter to accept suggestion: ").strip().lower()
     bump = choice if choice in ("major", "minor", "patch") else auto_bump
@@ -278,11 +277,11 @@ def tag_release_interactive(repo_path: str, repo_name: str, commit_summary: str)
 
     confirm = ask_yes_no(f"Create and push tag {tag} ?", default="n")
     if not confirm:
-        print("⏭️  Skipped tagging.")
+        print_status("Tagging cancelled.", "muted")
         return
 
     create_and_push_tag(repo_path, tag, message=f"Release {tag}")
-    print(f"✅ Tag created and pushed: {tag}")
+    print_status(f"Tag created and pushed: {tag}", "success")
 
 
 # ---------------- Main PR flow ----------------
@@ -292,61 +291,57 @@ def create_and_merge_pr(path: str, repo_name: str, base_branch: str | None = Non
     try:
         ensure_clean_worktree(path)
     except Exception as e:
-        print(f"❌ {repo_name}: {e}")
+        print_status(f"{repo_name}: {e}", "danger")
         return
 
     if not base_branch:
         base_branch, resolution = resolve_merge_base_branch(path)
         if not base_branch:
-            print(f"⚠️  {repo_name}: {resolution}.")
+            print_status(f"{repo_name}: {resolution}.", "warning")
             return
-
-    # Debug: show current branch (we *do not* depend on it anymore)
-    current = get_current_branch(path)
-    if current:
-        print(f"🔎 Current branch (info only): [bold]{current}[/]")
 
     commit_summary = get_commit_summary(path, base_branch)
 
     if not commit_summary:
-        print("⚠️  No new commits found to merge.")
+        print_status("No new commits found to merge.")
         return
-
-    title, body = generate_pr_text(
-        repo_name,
-        commit_summary,
-        base_branch,
-        head_branch=DEFAULT_HEAD_BRANCH,
-    )
 
     # Check existing PR
     pr_number = existing_pr_number(path, base_branch)
     created_pr_url = None
 
     if pr_number:
-        print(f"🔗 Existing Pull Request detected: #{pr_number}")
+        print_status(f"Existing pull request #{pr_number} · {repo_name} · {DEFAULT_HEAD_BRANCH} → {base_branch}")
         if not ask_yes_no(f"🚀 Do you want to enable auto-merge for existing PR #{pr_number}?", default="n"):
-            print("❌ Skipped.\n")
+            print_status("Auto-merge cancelled.", "muted")
             return
         if is_dry_run():
-            print(f"🧪 Dry-run: would enable auto-merge for PR #{pr_number} in {repo_name}.")
+            print_status(f"Dry-run: would enable auto-merge for PR #{pr_number} in {repo_name}.")
             return
     else:
-        print(f"\n📘 Repository: [bold orange]{repo_name}[/]")
-        print(f"--- Pull Request Preview ---\nTitle: {title}\n\n{body}\n---\n")
+        with console.status("[cyan]Preparing pull request preview...[/]", spinner="dots"):
+            title, body = generate_pr_text(
+                repo_name,
+                commit_summary,
+                base_branch,
+                head_branch=DEFAULT_HEAD_BRANCH,
+            )
+        console.print("\n[bold cyan]Pull request preview[/]")
+        reveal_text(title, console, style="bold")
+        console.print(body, markup=False, highlight=False, emoji=False)
 
         if not ask_yes_no("🚀 Do you want to create and auto-merge this PR?", default="n"):
-            print("❌ Skipped.\n")
+            print_status("Auto-merge cancelled.", "muted")
             return
 
         if is_dry_run():
-            print(
-                f"🧪 Dry-run: would create a pull request from {DEFAULT_HEAD_BRANCH} "
+            print_status(
+                f"Dry-run: would create a pull request from {DEFAULT_HEAD_BRANCH} "
                 f"to {base_branch} and enable auto-merge for {repo_name}."
             )
             return
 
-        with console.status("[bold green]Creating pull request...", spinner="dots"):
+        with console.status("[bold cyan]Creating pull request...", spinner="dots"):
             result = run_command(
                 [
                     "gh", "pr", "create",
@@ -360,7 +355,7 @@ def create_and_merge_pr(path: str, repo_name: str, base_branch: str | None = Non
 
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()
-            print(f"❌ Failed to create Pull Request for {repo_name}. Reason:\n{stderr}")
+            print_status(f"Failed to create Pull Request for {repo_name}. Reason:\n{stderr}", "danger")
             return
 
         # Extract URL from output
@@ -370,15 +365,15 @@ def create_and_merge_pr(path: str, repo_name: str, base_branch: str | None = Non
                 break
 
         if not created_pr_url:
-            print("❌ Pull Request URL not found")
+            print_status("Pull Request URL not found", "danger")
             return
 
-        print(f"🔗 Pull Request created: {created_pr_url}")
+        print_status(f"Pull request created: {created_pr_url}", "success")
 
         # Resolve PR number reliably
         pr_number = get_pr_number_from_url(path, created_pr_url)
         if not pr_number:
-            print("❌ Could not resolve PR number from URL.")
+            print_status("Could not resolve PR number from URL.", "danger")
             return
 
     # Merge the PR (existing or newly created) - ALWAYS target by PR number
@@ -388,40 +383,40 @@ def create_and_merge_pr(path: str, repo_name: str, base_branch: str | None = Non
     if not ok:
         return
 
-    print(f"✅ PR merge/auto-merge successfully triggered for [bold green]{repo_name}[/]\n")
+    print_status(f"Auto-merge requested for {repo_name} · PR #{pr_number}.", "success")
 
     merge_timeout = env_int("GH_PR_MERGE_TIMEOUT", 90, minimum=5)
     if not wait_for_pr_merge(path, repo_name, pr_number, timeout_seconds=merge_timeout):
         return
 
-    print(f"✅ PR #{pr_number} is effectively merged for [bold green]{repo_name}[/]\n")
+    print_status(f"PR #{pr_number} merged for {repo_name}.", "success")
 
     # Refresh local base branch and tag the release
     try:
         checkout_update_base_branch(path, base_branch)
         tag_release_interactive(path, repo_name, commit_summary)
     except Exception as e:
-        print(f"⚠️  Tagging step failed/skipped for {repo_name}: {e}")
+        print_status(f"Tagging step failed/skipped for {repo_name}: {e}", "warning")
 
     # Keep persistent integration branch (staging) aligned 0/0 with master/main
     try:
         sync_head_branch_after_merge(path, repo_name, base_branch)
     except Exception as e:
-        print(f"⚠️  Auto-sync of '{DEFAULT_HEAD_BRANCH}' skipped/failed for {repo_name}: {e}")
+        print_status(f"Auto-sync of '{DEFAULT_HEAD_BRANCH}' skipped/failed for {repo_name}: {e}", "warning")
 
 
 def merge_repository(path: str, repo_name: str | None = None) -> None:
     repo = repo_name or os.path.basename(os.path.normpath(path))
     base_branch, resolution = resolve_merge_base_branch(path)
     if not base_branch:
-        print(f"⚠️  {repo}: {resolution}.")
+        print_status(f"{repo}: {resolution}.", "warning")
         return
 
     if repo_has_branch_diff(path, base_branch):
-        print(f"📦 [bold green]Found pending merge for {repo}[/]: {DEFAULT_HEAD_BRANCH} → {base_branch}")
+        print_status(f"Found pending merge for {repo}: {DEFAULT_HEAD_BRANCH} → {base_branch}")
         create_and_merge_pr(path, repo, base_branch)
     else:
-        print(f"✔️  [bold dark_orange]{repo}[/]: {DEFAULT_HEAD_BRANCH} is up to date with {base_branch}.")
+        print_status(f"{repo}: {DEFAULT_HEAD_BRANCH} is up to date with {base_branch}.", "success")
 
 
 def main(root_dirs: list[str] = ROOT_DIRS, *, selected_repo_path: str | None = None) -> None:
@@ -429,13 +424,13 @@ def main(root_dirs: list[str] = ROOT_DIRS, *, selected_repo_path: str | None = N
         merge_repository(selected_repo_path)
         return
 
-    print(f"\n🔄 Scanning for repos with pending {DEFAULT_HEAD_BRANCH} → base branch merges\n")
+    print_status(f"Scanning for repos with pending {DEFAULT_HEAD_BRANCH} → base branch merges")
 
     for root_dir in root_dirs:
-        console.print(f"\n📂 [bold yellow]Scanning root directory:[/] {root_dir}\n")
+        console.print(f"\n[bold]Scanning root directory:[/] {root_dir}\n")
 
         if not os.path.isdir(root_dir):
-            print(f"⚠️  Root directory not found: {root_dir}")
+            print_status(f"Root directory not found: {root_dir}", "warning")
             continue
 
         found_repos = False
@@ -444,7 +439,7 @@ def main(root_dirs: list[str] = ROOT_DIRS, *, selected_repo_path: str | None = N
             merge_repository(path, repo)
 
         if not found_repos:
-            print(f"⚠️  No repositories found in {root_dir}")
+            print_status(f"No repositories found in {root_dir}", "warning")
 
 
 if __name__ == "__main__":

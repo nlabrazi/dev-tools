@@ -1,14 +1,12 @@
 import os
-from rich.console import Console
 
 from utils.common import describe_command_failure, env_int, is_dry_run
-from utils.console import ask_yes_no
+from utils.console import ask_yes_no, console, print_status, reveal_text
 from utils.git import git_command, git_output
 from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE, ROOT_DIRS
 from core.commit_message import generate_commit_message
 from core.repositories import iter_git_repositories
 
-console = Console()
 DEFAULT_COMMIT_DIFF_MAX_CHARS = 4500
 
 
@@ -30,7 +28,7 @@ def _git_output_or_report(
         max_output_chars=max_output_chars,
     )
     if result.returncode != 0:
-        print(f"❌ {context} failed:\n{describe_command_failure(result)}")
+        print_status(f"{context} failed:\n{describe_command_failure(result)}", "danger")
         return None
     return (result.stdout or "").rstrip("\n")
 
@@ -58,26 +56,27 @@ def resolve_auto_commit_target(path: str) -> tuple[str, str] | None:
     target_remote = (DEFAULT_REMOTE or "").strip()
 
     if not target_branch:
-        print("❌ Auto-commit target branch is empty. Check DEVTOOLS_HEAD_BRANCH.")
+        print_status("Auto-commit target branch is empty. Check DEVTOOLS_HEAD_BRANCH.", "danger")
         return None
     if not target_remote:
-        print("❌ Auto-commit remote is empty. Check DEVTOOLS_REMOTE.")
+        print_status("Auto-commit remote is empty. Check DEVTOOLS_REMOTE.", "danger")
         return None
 
     current_branch = get_current_branch(path)
     if not current_branch:
-        print("❌ Could not resolve the current branch. Auto-commit skipped.")
+        print_status("Could not resolve the current branch. Auto-commit skipped.", "danger")
         return None
     if current_branch != target_branch:
-        print(
-            f"⚠️ Auto-commit expects branch '{target_branch}', current branch is '{current_branch}'. "
-            "Repo skipped to avoid committing on one branch and pushing another."
+        print_status(
+            f"Auto-commit expects branch '{target_branch}', current branch is '{current_branch}'. "
+            "Repo skipped to avoid committing on one branch and pushing another.",
+            "warning",
         )
         return None
 
     remote_check = git_command(path, ["remote", "get-url", target_remote], silent=True)
     if remote_check.returncode != 0:
-        print(f"❌ Remote '{target_remote}' is not configured for this repo. Auto-commit skipped.")
+        print_status(f"Remote '{target_remote}' is not configured for this repo. Auto-commit skipped.", "danger")
         return None
 
     return target_remote, target_branch
@@ -145,11 +144,11 @@ def commit_with_message(repo_path: str, full_message: str) -> str:
     body = "\n".join(lines[1:]).strip()
 
     if not header:
-        print("❌ Empty commit header, abort.")
+        print_status("Empty commit header, abort.", "danger")
         return "failed"
 
     if is_dry_run():
-        print("🧪 Dry-run: would create the commit shown above.")
+        print_status("Dry-run: would create the commit shown above.")
         return "dry-run"
 
     cmd = ["git", "commit", "-m", header]
@@ -158,20 +157,20 @@ def commit_with_message(repo_path: str, full_message: str) -> str:
 
     res = git_command(repo_path, cmd[1:])
     if res.returncode != 0:
-        print(f"❌ git commit failed:\n{describe_command_failure(res)}")
+        print_status(f"git commit failed:\n{describe_command_failure(res)}", "danger")
         return "failed"
     return "committed"
 
 
 def push_head_to_branch(repo_path: str, remote: str, branch: str) -> str:
     if is_dry_run():
-        print(f"🧪 Dry-run: would push HEAD to {remote}/{branch}.")
+        print_status(f"Dry-run: would push HEAD to {remote}/{branch}.")
         return "dry-run"
 
     refspec = f"HEAD:refs/heads/{branch}"
     res = git_command(repo_path, ["push", remote, refspec])
     if res.returncode != 0:
-        print(f"❌ git push failed:\n{describe_command_failure(res)}")
+        print_status(f"git push failed:\n{describe_command_failure(res)}", "danger")
         return "failed"
     return "pushed"
 
@@ -187,40 +186,38 @@ def auto_commit_repository(repo_path: str, repo_name: str | None = None) -> dict
         return results
 
     if not status_lines:
-        print(f"⚪ {repo}: Clean working tree")
+        print_status(f"{repo}: Clean working tree")
         return results
 
     staged = has_staged_changes(status_lines)
     unstaged = has_unstaged_changes(status_lines)
 
-    console.print(f"\n📦 Repo: [bold green]{repo}[/]")
     target = resolve_auto_commit_target(repo_path)
     if not target:
         return results
     target_remote, target_branch = target
-    print(f"🎯 Auto-commit target: {target_remote}/{target_branch}")
+    print_status(f"{repo} → {target_remote}/{target_branch}")
 
     if unstaged and not staged:
-        print("🟡 Changes detected but nothing staged yet.")
-        print("   Tip: we need staged changes to build commit message from --cached.")
+        print_status("Changes detected, but nothing is staged.", "warning")
 
         choice = ask_yes_no("➕ Stage ALL changes (git add -A) ?", default="n")
         if choice:
             if is_dry_run():
-                print("🧪 Dry-run: would stage all changes with git add -A.")
+                print_status("Dry-run: would stage all changes with git add -A.")
                 use_worktree_diff = True
             else:
                 add_result = git_command(repo_path, ["add", "-A"])
                 if add_result.returncode != 0:
-                    print(f"❌ git add failed:\n{describe_command_failure(add_result)}")
+                    print_status(f"git add failed:\n{describe_command_failure(add_result)}", "danger")
                     return results
             staged = True
         else:
-            print("⏭️ Skipped (nothing staged).")
+            print_status("Nothing staged.", "muted")
             return results
 
     if not staged:
-        print("⏭️ Skipped (no staged changes).")
+        print_status("No staged changes.", "muted")
         return results
 
     # 2) Now we can read cached diff
@@ -228,7 +225,7 @@ def auto_commit_repository(repo_path: str, repo_name: str | None = None) -> dict
     if diff_content is None:
         return results
     if not diff_content:
-        print(f"⚪ {repo}: No staged diff to commit")
+        print_status(f"{repo}: No staged diff to commit")
         return results
 
     files = (
@@ -243,16 +240,15 @@ def auto_commit_repository(repo_path: str, repo_name: str | None = None) -> dict
     commit_message = generate_commit_message(repo, files, diff_content)
 
     # 4) Preview
-    print("\n--- Preview of commit message ---\n")
-    print(commit_message)
-    print("\n--- End preview ---\n")
+    console.print("\n[bold cyan]Commit preview[/]")
+    reveal_text(commit_message, console)
 
     user_input = ask_yes_no("✍️ Do you want to commit this change?", default="n")
     if not user_input:
-        print("⏹️ Skipped commit.")
+        print_status("Commit cancelled.", "muted")
         return results
 
-    with console.status("[bold green]Committing changes...[/]", spinner="dots"):
+    with console.status("[bold cyan]Committing changes...[/]", spinner="dots"):
         commit_status = commit_with_message(repo_path, commit_message)
         if commit_status == "failed":
             return results
@@ -260,9 +256,7 @@ def auto_commit_repository(repo_path: str, repo_name: str | None = None) -> dict
             results["committed"] += 1
 
     if commit_status == "committed":
-        print("✅ Commit done.\n")
-    else:
-        print("🧪 Dry-run: commit skipped.\n")
+        print_status("Commit created.", "success")
 
     push_input = ask_yes_no(
         f"📤 Do you want to push current HEAD to {target_remote}/{target_branch} ?",
@@ -273,11 +267,9 @@ def auto_commit_repository(repo_path: str, repo_name: str | None = None) -> dict
             push_status = push_head_to_branch(repo_path, target_remote, target_branch)
             if push_status == "pushed":
                 results["pushed"] += 1
-                print(f"🚀 Pushed HEAD to {target_remote}/{target_branch}\n")
-            elif push_status == "dry-run":
-                print(f"🧪 Dry-run: push skipped for {target_remote}/{target_branch}\n")
+                print_status(f"Pushed HEAD to {target_remote}/{target_branch}", "success")
     else:
-        print("⏭️ Skipped git push")
+        print_status("Push cancelled.", "muted")
 
     return results
 
@@ -286,15 +278,15 @@ def auto_commit_all_repos(root_dirs: list[str], *, selected_repo_path: str | Non
     if selected_repo_path is not None:
         return auto_commit_repository(selected_repo_path)
 
-    print(f"\n🔄 Scanning repos in: {', '.join(root_dirs)}\n")
+    print_status(f"Scanning repos in: {', '.join(root_dirs)}")
     results = {"committed": 0, "pushed": 0}
 
     for root_dir in root_dirs:
-        console.print(f"\n📂 [bold yellow]Scanning root directory:[/] {root_dir}\n")
+        print_status(f"Scanning root directory: {root_dir}")
         found_repos = False
 
         if not os.path.isdir(root_dir):
-            print(f"⚠️ Root directory not found: {root_dir}")
+            print_status(f"Root directory not found: {root_dir}", "warning")
             continue
 
         for repo, repo_path in iter_git_repositories(root_dir):
@@ -304,7 +296,7 @@ def auto_commit_all_repos(root_dirs: list[str], *, selected_repo_path: str | Non
             results["pushed"] += repo_results["pushed"]
 
         if not found_repos:
-            print(f"⚠️ No repositories found in {root_dir}")
+            print_status(f"No repositories found in {root_dir}", "warning")
 
     return results
 

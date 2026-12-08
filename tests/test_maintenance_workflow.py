@@ -248,11 +248,11 @@ class MaintenanceWorkflowHelpersTests(unittest.TestCase):
 
         self.assertIs(result, fake_report)
 
-        with patch("core.maintenance.workflow.Prompt.ask", return_value="R"):
+        with patch("builtins.input", return_value="R"):
             self.assertEqual(ask_maintenance_action(), "r")
-        with patch("core.maintenance.workflow.Prompt.ask", return_value="bump"):
+        with patch("builtins.input", return_value="bump"):
             self.assertEqual(ask_maintenance_action("argandici"), "2")
-        with patch("core.maintenance.workflow.Prompt.ask", return_value="check"):
+        with patch("builtins.input", return_value="check"):
             self.assertEqual(ask_maintenance_action("argandici"), "t")
 
 

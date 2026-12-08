@@ -29,7 +29,7 @@ class MergeSelectionTests(unittest.TestCase):
         ) as resolve, patch("core.merge.repo_has_branch_diff", return_value=True) as has_diff, patch(
             "core.merge.create_and_merge_pr"
         ) as merge, patch("core.merge.console.print") as console_print, patch(
-            "core.merge.print"
+            "core.merge.print_status"
         ) as print_mock:
             main(["/tmp/first", "/tmp/second"], selected_repo_path="/tmp/second/repo")
 
@@ -49,7 +49,7 @@ class MergeSelectionTests(unittest.TestCase):
         ), patch("core.merge.repo_has_branch_diff", side_effect=[True, False]), patch(
             "core.merge.create_and_merge_pr"
         ) as create_pr, patch("core.merge.console.print") as console_print, patch(
-            "core.merge.print"
+            "core.merge.print_status"
         ) as print_mock:
             merge_repository("/tmp/pers/nlabrazi", repo_name="nlabrazi")
             merge_repository("/tmp/pers/nlabrazi/", repo_name=None)
@@ -119,7 +119,7 @@ class MergeDryRunTests(unittest.TestCase):
         ), patch(
             "core.merge.is_dry_run",
             return_value=True,
-        ), patch("core.merge.run_command") as run_command, patch("core.merge.print"):
+        ), patch("core.merge.run_command") as run_command, patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo")
 
         run_command.assert_not_called()
@@ -133,8 +133,7 @@ class MergeDryRunTests(unittest.TestCase):
             return_value="- feat(api): ship feature",
         ), patch(
             "core.merge.generate_pr_text",
-            return_value=("Test PR", "Body"),
-        ), patch(
+        ) as generate_pr_text, patch(
             "core.merge.existing_pr_number",
             return_value="42",
         ), patch(
@@ -146,13 +145,14 @@ class MergeDryRunTests(unittest.TestCase):
         ), patch(
             "core.merge.resolve_merge_base_branch",
             return_value=("main", "resolved from origin/HEAD"),
-        ), patch("core.merge.merge_pr_with_retry") as merge_pr_with_retry, patch("core.merge.print"):
+        ), patch("core.merge.merge_pr_with_retry") as merge_pr_with_retry, patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo")
 
         ask_yes_no.assert_called_once_with(
             "🚀 Do you want to enable auto-merge for existing PR #42?",
             default="n",
         )
+        generate_pr_text.assert_not_called()
         merge_pr_with_retry.assert_not_called()
 
     def test_create_and_merge_pr_existing_pr_requires_confirmation_before_merge(self) -> None:
@@ -177,7 +177,7 @@ class MergeDryRunTests(unittest.TestCase):
         ) as ask_yes_no, patch(
             "core.merge.is_dry_run",
             return_value=False,
-        ), patch("core.merge.merge_pr_with_retry") as merge_pr_with_retry, patch("core.merge.print"):
+        ), patch("core.merge.merge_pr_with_retry") as merge_pr_with_retry, patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo")
 
         ask_yes_no.assert_called_once_with(
@@ -235,7 +235,7 @@ class MergeDryRunTests(unittest.TestCase):
         ), patch(
             "core.merge.merge_pr_with_retry",
             return_value=False,
-        ), patch("core.merge.print"), patch("core.merge.console.status"):
+        ), patch("core.merge.print_status"), patch("core.merge.console.status"):
             create_and_merge_pr("/tmp/repo", "repo")
 
         run_command.assert_called_once_with(
@@ -318,19 +318,19 @@ class MergeWorkflowTests(unittest.TestCase):
 
         with patch("core.merge.run_command", side_effect=[transient, ok]), patch(
             "core.merge.time.sleep"
-        ) as sleep_mock, patch("core.merge.print"):
+        ) as sleep_mock, patch("core.merge.print_status"):
             self.assertTrue(merge_pr_with_retry("/tmp/repo", "repo", "42", max_attempts=3))
         sleep_mock.assert_called_once_with(2)
 
         with patch("core.merge.run_command", return_value=fatal), patch(
             "core.merge.time.sleep"
-        ) as sleep_mock, patch("core.merge.print"):
+        ) as sleep_mock, patch("core.merge.print_status"):
             self.assertFalse(merge_pr_with_retry("/tmp/repo", "repo", "42", max_attempts=3))
         sleep_mock.assert_not_called()
 
         with patch("core.merge.run_command", return_value=transient), patch(
             "core.merge.time.sleep"
-        ) as sleep_mock, patch("core.merge.print"):
+        ) as sleep_mock, patch("core.merge.print_status"):
             self.assertFalse(merge_pr_with_retry("/tmp/repo", "repo", "42", max_attempts=2))
         self.assertEqual(sleep_mock.call_count, 2)
 
@@ -342,12 +342,12 @@ class MergeWorkflowTests(unittest.TestCase):
 
         with patch("core.merge.time.time", side_effect=[0, 1]), patch(
             "core.merge.get_pr_status", return_value={"state": "CLOSED"}
-        ), patch("core.merge.print"):
+        ), patch("core.merge.print_status"):
             self.assertFalse(wait_for_pr_merge("/tmp/repo", "repo", "42", timeout_seconds=10))
 
         with patch("core.merge.time.time", side_effect=[0, 1, 20]), patch(
             "core.merge.get_pr_status", return_value={"state": "OPEN"}
-        ), patch("core.merge.time.sleep") as sleep_mock, patch("core.merge.print"):
+        ), patch("core.merge.time.sleep") as sleep_mock, patch("core.merge.print_status"):
             self.assertFalse(wait_for_pr_merge("/tmp/repo", "repo", "42", timeout_seconds=10))
         sleep_mock.assert_called_once_with(5)
 
@@ -358,7 +358,7 @@ class MergeWorkflowTests(unittest.TestCase):
             "builtins.input", return_value=""
         ), patch("core.merge.ask_yes_no", return_value=False), patch(
             "core.merge.create_and_push_tag"
-        ) as tag_mock, patch("core.merge.print"):
+        ) as tag_mock, patch("core.merge.print_status"):
             tag_release_interactive("/tmp/repo", "repo", "- feat: item")
         tag_mock.assert_not_called()
 
@@ -368,26 +368,26 @@ class MergeWorkflowTests(unittest.TestCase):
             "builtins.input", return_value="major"
         ), patch("core.merge.ask_yes_no", return_value=True), patch(
             "core.merge.create_and_push_tag"
-        ) as tag_mock, patch("core.merge.print"):
+        ) as tag_mock, patch("core.merge.print_status"):
             tag_release_interactive("/tmp/repo", "repo", "- feat!: breaking")
         tag_mock.assert_called_once_with("/tmp/repo", "v1.0.0", message="Release v1.0.0")
 
     def test_create_and_merge_pr_error_paths_and_full_release_flow(self) -> None:
         with patch("core.merge.ensure_clean_worktree", side_effect=RuntimeError("dirty")), patch(
-            "core.merge.print"
+            "core.merge.print_status"
         ) as print_mock:
             create_and_merge_pr("/tmp/repo", "repo")
         self.assertIn("dirty", print_mock.call_args.args[0])
 
         with patch("core.merge.ensure_clean_worktree"), patch(
             "core.merge.resolve_merge_base_branch", return_value=(None, "no base")
-        ), patch("core.merge.print") as print_mock:
+        ), patch("core.merge.print_status") as print_mock:
             create_and_merge_pr("/tmp/repo", "repo")
         self.assertIn("no base", print_mock.call_args.args[0])
 
         with patch("core.merge.ensure_clean_worktree"), patch(
             "core.merge.get_current_branch", return_value="staging"
-        ), patch("core.merge.get_commit_summary", return_value=""), patch("core.merge.print"):
+        ), patch("core.merge.get_commit_summary", return_value=""), patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo", base_branch="main")
 
         # Declined new PR, failed create, missing URL, unresolved number
@@ -403,7 +403,7 @@ class MergeWorkflowTests(unittest.TestCase):
             "core.merge.generate_pr_text", return_value=("Title", "Body")
         ), patch("core.merge.existing_pr_number", return_value=""), patch(
             "core.merge.ask_yes_no", return_value=False
-        ), patch("core.merge.run_command") as run_cmd, patch("core.merge.print"):
+        ), patch("core.merge.run_command") as run_cmd, patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo", base_branch="main")
         run_cmd.assert_not_called()
 
@@ -418,7 +418,7 @@ class MergeWorkflowTests(unittest.TestCase):
                 "core.merge.run_command", return_value=create_res
             ), patch("core.merge.get_pr_number_from_url", return_value=pr_num), patch(
                 "core.merge.merge_pr_with_retry"
-            ) as merge_mock, patch("core.merge.console.status"), patch("core.merge.print"):
+            ) as merge_mock, patch("core.merge.console.status"), patch("core.merge.print_status"):
                 create_and_merge_pr("/tmp/repo", "repo", base_branch="main")
             merge_mock.assert_not_called()
 
@@ -433,7 +433,7 @@ class MergeWorkflowTests(unittest.TestCase):
             "core.merge.merge_pr_with_retry", return_value=True
         ), patch("core.merge.wait_for_pr_merge", return_value=False), patch(
             "core.merge.checkout_update_base_branch"
-        ) as checkout_mock, patch("core.merge.console.status"), patch("core.merge.print"):
+        ) as checkout_mock, patch("core.merge.console.status"), patch("core.merge.print_status"):
             create_and_merge_pr("/tmp/repo", "repo", base_branch="main")
         checkout_mock.assert_not_called()
 
@@ -452,7 +452,7 @@ class MergeWorkflowTests(unittest.TestCase):
             "core.merge.tag_release_interactive", side_effect=RuntimeError("tag boom")
         ) as tag_mock, patch(
             "core.merge.sync_head_branch_after_merge", return_value=True
-        ) as sync_mock, patch("core.merge.console.status"), patch("core.merge.print") as print_mock:
+        ) as sync_mock, patch("core.merge.console.status"), patch("core.merge.print_status") as print_mock:
             create_and_merge_pr("/tmp/repo", "repo", base_branch="main")
         checkout_mock.assert_called_once_with("/tmp/repo", "main")
         tag_mock.assert_called_once_with("/tmp/repo", "repo", "- feat: ship")
@@ -462,13 +462,13 @@ class MergeWorkflowTests(unittest.TestCase):
     def test_sync_head_branch_after_merge_handles_ff_dry_run_and_noop(self) -> None:
         with patch("core.merge.is_dry_run", return_value=True), patch(
             "core.merge.git_command_checked"
-        ) as checked, patch("core.merge.print"):
+        ) as checked, patch("core.merge.print_status"):
             self.assertTrue(sync_head_branch_after_merge("/tmp/repo", "repo", "master"))
         checked.assert_not_called()
 
         with patch("core.merge.is_dry_run", return_value=False), patch(
             "core.merge.git_command_checked"
-        ) as checked, patch("core.merge.print"):
+        ) as checked, patch("core.merge.print_status"):
             self.assertTrue(sync_head_branch_after_merge("/tmp/repo", "repo", "master"))
         self.assertEqual(
             [c.args[1] for c in checked.call_args_list],
@@ -493,7 +493,7 @@ class MergeWorkflowTests(unittest.TestCase):
             side_effect=[(None, "no origin/HEAD"), ("main", "ok")],
         ), patch("core.merge.repo_has_branch_diff", return_value=False), patch(
             "core.merge.create_and_merge_pr"
-        ) as create_mock, patch("core.merge.console.print"), patch("core.merge.print") as print_mock:
+        ) as create_mock, patch("core.merge.console.print"), patch("core.merge.print_status") as print_mock:
             main(["/missing", "/empty", "/ok"])
 
         create_mock.assert_not_called()

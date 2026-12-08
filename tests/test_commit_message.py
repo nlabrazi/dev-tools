@@ -47,7 +47,7 @@ class CommitMessageGenerationTests(unittest.TestCase):
         ), patch("core.commit_message.chat_json", return_value=raw), patch(
             "core.commit_message.console.status",
             return_value=nullcontext(),
-        ), patch("core.commit_message.print"):
+        ), patch("core.commit_message.print_status"):
             commit_message = generate_commit_message_with_ollama("repo", ["api.py"], "diff --git")
 
         self.assertEqual(commit_message, "feat(api): ship endpoint\n\n- add route")
@@ -62,7 +62,7 @@ class CommitMessageGenerationTests(unittest.TestCase):
         ), patch("core.commit_message.chat_json", return_value=raw), patch(
             "core.commit_message.console.status",
             return_value=nullcontext(),
-        ), patch("core.commit_message.print"):
+        ), patch("core.commit_message.print_status"):
             commit_message = generate_commit_message_with_ollama("repo", ["api.py"], "diff --git")
 
         self.assertEqual(commit_message, "feat(api): ship endpoint\n\n- add route")
@@ -86,7 +86,7 @@ class CommitMessageGenerationTests(unittest.TestCase):
                 "OLLAMA_ALLOW_REMOTE": "1",
             },
             clear=True,
-        ), patch("core.commit_message.chat_json") as chat_json, patch("core.commit_message.print"):
+        ), patch("core.commit_message.chat_json") as chat_json, patch("core.commit_message.print_status"):
             commit_message = generate_commit_message_with_ollama("repo", ["api.py"], "diff --git")
 
         self.assertIsNone(commit_message)
