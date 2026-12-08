@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Keep results on screen until Enter returns to the menu. Move workflow descriptions and aliases into `?` help.
+- Use labeled, color-coded feedback for Git workflows and a short, optional typing effect for the main menu, workflow headings and previews.
+- Remove the ASCII-art banners and the pyfiglet dependency.
+
 ## [v1.21.0] - 2026-11-24
 
 ### Added

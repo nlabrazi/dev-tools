@@ -60,31 +60,57 @@ class RunConfigTests(unittest.TestCase):
         test_console = Console(file=buffer, force_terminal=False, color_system=None, width=120)
 
         with patch("run.console", test_console):
-            run.render_main_menu(
-                mode_label="DRY RUN",
-                root_dirs=["/tmp/root"],
-                head_branch="staging",
-                base_branch_strategy="origin/HEAD default branch",
-            )
+            run.render_main_menu(mode_label="DRY RUN")
 
         output = buffer.getvalue()
-        self.assertIn("Dev Tools Control Deck", output)
+        self.assertIn("Workflows", output)
+        self.assertIn("[DRY RUN]", output)
         self.assertIn("Review Code", output)
         self.assertIn("Comment Code", output)
         self.assertIn("Dependency Maintenance", output)
         self.assertIn("Code Coverage", output)
-        self.assertIn("optionally apply", output)
+        self.assertNotIn("optionally apply", output)
+        self.assertIn("Command help", output)
+        with patch("run.console", test_console):
+            run.render_main_menu(mode_label="PRODUCTION", detailed=True)
+        self.assertIn("optionally apply", buffer.getvalue())
+        self.assertIn("merge, pr", buffer.getvalue())
         self.assertNotIn("Status", output)
         self.assertNotIn("Ready", output)
 
+    def test_main_menu_types_the_workflow_names_with_one_shared_time_budget(self) -> None:
+        stream = io.StringIO()
+        out = Console(file=stream, force_terminal=True, force_interactive=True, color_system=None)
+        partial_lines = []
+        with patch("run.console", out), patch.object(stream, "isatty", return_value=True), patch(
+            "sys.stdin.isatty", return_value=True
+        ), patch.dict(os.environ, {"TERM": "xterm", "DEVTOOLS_NO_CLEAR": "", "DEVTOOLS_NO_ANIMATION": ""}), patch(
+            "utils.console.time.sleep", side_effect=lambda _: partial_lines.append(stream.getvalue().rsplit("\n", 1)[-1])
+        ) as sleep:
+            run.render_main_menu(mode_label="DRY RUN")
+            for item in run.WORKFLOW_ITEMS:
+                line = f"{item.key} {item.title}"
+                self.assertTrue(any(line.startswith(part) and len(item.key) + 1 < len(part) < len(line)
+                                    for part in partial_lines), line)
+            self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 0.301)
+            animated = stream.getvalue()
+            sleep.reset_mock()
+            stream.seek(0)
+            stream.truncate()
+            with patch.dict(os.environ, {"DEVTOOLS_NO_ANIMATION": "1"}):
+                run.render_main_menu(mode_label="DRY RUN")
+            self.assertEqual(stream.getvalue(), animated)
+            run.render_main_menu(mode_label="DRY RUN", detailed=True)
+            sleep.assert_not_called()
+
     def test_ask_main_action_returns_prompt_choice(self) -> None:
-        with patch("run.Prompt.ask", return_value="3") as prompt:
+        with patch("builtins.input", return_value="3") as prompt:
             choice = run.ask_main_action()
 
         self.assertEqual(choice, "3")
         prompt.assert_called_once()
 
-        with patch("run.Prompt.ask", return_value="deps"):
+        with patch("builtins.input", return_value="deps"):
             self.assertEqual(run.ask_main_action(), "7")
 
     def test_ask_review_repository_returns_selected_repo(self) -> None:
@@ -588,11 +614,37 @@ class RunConfigTests(unittest.TestCase):
 
         self.assertFalse(should_continue)
 
+    def test_git_result_stays_visible_until_enter_then_main_menu_starts_clean(self) -> None:
+        for command, workflow in (("1", "core.commit.auto_commit_repository"), ("2", "core.merge.merge_repository")):
+            with self.subTest(command=command):
+                stream = io.StringIO()
+                out = Console(file=stream, force_terminal=True, force_interactive=True, color_system=None)
+
+                def acknowledge():
+                    visible = stream.getvalue().rsplit("\x1b[2J", 1)[-1]
+                    self.assertIn("Git result", visible)
+                    self.assertIn("Enter ↵", visible)
+                    self.assertNotIn("Workflows", visible)
+                    return ""
+
+                with patch("run.load_env_file"), patch("run.console", out), patch.object(
+                    stream, "isatty", return_value=True
+                ), patch("sys.stdin.isatty", return_value=True), patch.dict(
+                    os.environ, {"TERM": "xterm", "DEVTOOLS_NO_CLEAR": "", "DEVTOOLS_NO_ANIMATION": "1"}
+                ), patch("run.ask_main_action", side_effect=[command, "q"]), patch(
+                    "run.ask_action_repository", return_value=("demo", "/tmp/demo")
+                ), patch(workflow, side_effect=lambda *a, **kw: out.print("Git result")), patch(
+                    "builtins.input", side_effect=acknowledge
+                ) as read:
+                    run.main(["--dry-run"])
+
+                read.assert_called_once()
+                visible = stream.getvalue().rsplit("\x1b[2J", 1)[-1]
+                self.assertIn("Workflows", visible)
+                self.assertNotIn("Git result", visible)
+
     def test_main_quits_from_menu_without_running_workflows(self) -> None:
-        with patch("run.load_env_file"), patch("run.console.print"), patch("run.print"), patch(
-            "run.figlet_format",
-            side_effect=lambda text, font: text,
-        ), patch("run.render_main_menu") as render_main_menu, patch(
+        with patch("run.load_env_file"), patch("run.render_main_menu") as render_main_menu, patch(
             "run.ask_main_action",
             return_value="q",
         ), patch(

@@ -383,7 +383,7 @@ def commit_and_push_changelog(repo_path: str) -> bool:
         print("⚪ No changelog changes to commit.")
         return False
 
-    with console.status("[bold green]Committing and pushing changelog...", spinner="dots"):
+    with console.status("[bold cyan]Committing and pushing changelog...", spinner="dots"):
         staged_by_us = False
         committed = False
         try:
@@ -467,7 +467,7 @@ def update_all_repos_interactive(root_dirs: list[str]) -> None:
 
             repo_panel = Panel.fit(
                 changelog_preview,
-                title=f"[bold green]{repo}[/]",
+                title=f"[bold cyan]{repo}[/]",
                 subtitle=(
                     f"[bold blue]Last Release: {last_tag if last_tag else 'None'}"
                     f" | Target: {version_label}[/]"

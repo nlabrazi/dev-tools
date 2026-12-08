@@ -11,6 +11,7 @@ from core.ollama import (
 )
 from core.prompts import PR_SYSTEM, PR_USER_TEMPLATE
 from utils.common import env_int, trim_text_middle
+from utils.console import print_status
 
 
 def extract_plain_pr(raw: str) -> tuple[str | None, str | None]:
@@ -140,10 +141,10 @@ def generate_pr_text_with_ollama(
 
         plain_title, plain_body = extract_plain_pr(raw)
         if plain_title and plain_body:
-            print("⚠️ Ollama PR JSON invalid, using plain-text PR from model output.")
+            print_status("Ollama PR JSON invalid, using plain-text PR from model output.", "warning")
             return plain_title, plain_body
 
-        print("⚠️ Ollama PR output invalid, retrying once.")
+        print_status("Ollama PR output invalid, retrying once.", "warning")
         raw_retry = chat_json(messages, temperature=0.0, json_mode=True)
         debug_log_output("PR generation output (attempt 2)", raw_retry)
 
@@ -153,7 +154,7 @@ def generate_pr_text_with_ollama(
 
         plain_retry_title, plain_retry_body = extract_plain_pr(raw_retry)
         if plain_retry_title and plain_retry_body:
-            print("⚠️ Ollama PR JSON invalid on retry, using plain-text PR from model output.")
+            print_status("Ollama PR JSON invalid on retry, using plain-text PR from model output.", "warning")
             return plain_retry_title, plain_retry_body
 
         plain_system = (
@@ -181,16 +182,16 @@ def generate_pr_text_with_ollama(
 
         plain_recovery_title, plain_recovery_body = extract_plain_pr(raw_plain)
         if plain_recovery_title and plain_recovery_body:
-            print("⚠️ Ollama PR JSON invalid, plain recovery mode used.")
+            print_status("Ollama PR JSON invalid, plain recovery mode used.", "warning")
             return plain_recovery_title, plain_recovery_body
 
-        print("⚠️ Ollama PR output unusable, fallback used.")
+        print_status("Ollama PR output unusable, fallback used.", "warning")
         return None, None
     except OllamaError as error:
-        print(f"⚠️ Ollama unavailable for PR text, fallback used. Reason: {error}")
+        print_status(f"Ollama unavailable for PR text, fallback used. Reason: {error}", "warning")
         return None, None
     except Exception as error:
-        print(f"⚠️ Ollama PR output invalid, fallback used. Reason: {error}")
+        print_status(f"Ollama PR output invalid, fallback used. Reason: {error}", "warning")
         return None, None
 
 

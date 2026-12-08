@@ -48,7 +48,7 @@ class PRMessageGenerationTests(unittest.TestCase):
             "os.environ",
             {"OLLAMA_HOST": "http://localhost:11434"},
             clear=True,
-        ), patch("core.pr_message.chat_json", return_value=raw), patch("core.pr_message.print"):
+        ), patch("core.pr_message.chat_json", return_value=raw), patch("core.pr_message.print_status"):
             title, body = generate_pr_text_with_ollama("repo", "- feat(api): ship feature", "main")
 
         self.assertEqual(title, "Release staging into main")
@@ -75,7 +75,7 @@ class PRMessageGenerationTests(unittest.TestCase):
             "os.environ",
             {"OLLAMA_HOST": "http://localhost:11434"},
             clear=True,
-        ), patch("core.pr_message.chat_json", return_value=raw), patch("core.pr_message.print"):
+        ), patch("core.pr_message.chat_json", return_value=raw), patch("core.pr_message.print_status"):
             title, body = generate_pr_text_with_ollama("repo", "- feat(api): ship feature", "main")
 
         self.assertEqual(title, "Release staging into main")
@@ -103,7 +103,7 @@ class PRMessageGenerationTests(unittest.TestCase):
                 "OLLAMA_ALLOW_REMOTE": "1",
             },
             clear=True,
-        ), patch("core.pr_message.chat_json") as chat_json, patch("core.pr_message.print"):
+        ), patch("core.pr_message.chat_json") as chat_json, patch("core.pr_message.print_status"):
             title, body = generate_pr_text_with_ollama("repo", "- feat(api): ship feature", "main")
 
         self.assertIsNone(title)

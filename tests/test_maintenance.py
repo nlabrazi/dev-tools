@@ -664,7 +664,7 @@ class MigrationPlanGenerationTests(unittest.TestCase):
             render_risk_assessments(report.risk_assessments, target_console=test_console)
             render_migration_plan(plan, target_console=test_console)
             output = buffer.getvalue()
-            self.assertIn("État du Projet", output)
+            self.assertIn("Dernier audit", output)
             self.assertIn("Runtimes", output)
             self.assertIn("À faire", output)
             self.assertIn("Risk Classification & Target Versions", output)

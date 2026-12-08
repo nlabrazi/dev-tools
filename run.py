@@ -5,20 +5,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pyfiglet import figlet_format
-from rich import print
-from rich.console import Console
+from rich.markup import escape
 from rich.prompt import Prompt
+from rich.table import Table
 
 from utils.console import (
+    ask_console_command,
     clear_screen,
-    resolve_console_command,
+    console,
+    reveal_text,
     ui_banner,
+    ui_command_bar,
     ui_panel,
     ui_table,
+    wait_for_menu,
 )
 
-console = Console()
 REVIEW_TARGET_CHOICES = ("1", "2", "3", "4", "5", "q")
 
 
@@ -90,7 +92,8 @@ Main environment variables:
   DEVTOOLS_BASE_BRANCH          Force a base branch instead of resolving origin/HEAD
   DEVTOOLS_TEMPLATES_DIR        Canonical templates directory. Current value: {DEFAULT_TEMPLATES_DIR}
   DEVTOOLS_GIT_TIMEOUT          Git command timeout in seconds. Default: {DEFAULT_GIT_TIMEOUT}
-  DEVTOOLS_NO_CLEAR             Set to 1 to disable screen clearing transitions
+  DEVTOOLS_NO_CLEAR             Set to 1 to keep a continuous transcript
+  DEVTOOLS_NO_ANIMATION         Set to 1 for instant text
   GH_PR_MERGE_TIMEOUT           Wait for effective PR merge. Default: 90
 
 Ollama:
@@ -127,35 +130,34 @@ Notes:
     return parser
 
 
-def section_title(title: str, emoji: str) -> None:
-    if not clear_screen(console, label=title):
-        print("\n")
-    console.print(
-        ui_panel(
-            f"{emoji}  [bold white]{title.upper()}[/]",
-            title="Workflow",
-            compact=True,
-        )
-    )
+def section_title(title: str) -> None:
+    from utils.common import is_dry_run
+
+    clear_screen(console)
+    mode = "DRY RUN" if is_dry_run() else "PRODUCTION"
+    console.print(ui_banner("", mode=mode), end="  /  ")
+    reveal_text(title, console, style="bold")
 
 
 def _handle_auto_commit(*, root_dirs: list[str], head_branch: str, **_: Any) -> None:
     from core.commit import auto_commit_repository
 
-    section_title(f"Auto-Commit {head_branch}", "🔧")
-    selected_repo = ask_action_repository(root_dirs, "Auto Commit")
-    if selected_repo is not None:
-        auto_commit_repository(selected_repo[1], repo_name=selected_repo[0])
+    selected = ask_action_repository(root_dirs, "Auto Commit")
+    if selected is not None:
+        section_title(f"Auto Commit · {selected[0]} · {head_branch}")
+        auto_commit_repository(selected[1], repo_name=selected[0])
+        wait_for_menu(console)
 
 
 def _handle_merge(*, root_dirs: list[str], base_branch_strategy: str, **_: Any) -> None:
-    import core.merge as merge
+    from core.merge import merge_repository
 
-    section_title("Merge Into Base Branches", "🔁")
-    console.print(ui_panel(f"Strategy: {base_branch_strategy}", title="Merge Target", compact=True))
-    selected_repo = ask_action_repository(root_dirs, "Merge")
-    if selected_repo is not None:
-        merge.merge_repository(selected_repo[1], repo_name=selected_repo[0])
+    selected = ask_action_repository(root_dirs, "Merge")
+    if selected is not None:
+        section_title(f"Merge · {selected[0]}")
+        console.print(f"Base branch: {base_branch_strategy}", style="dim", markup=False)
+        merge_repository(selected[1], repo_name=selected[0])
+        wait_for_menu(console)
 
 
 def _handle_review(*, root_dirs: list[str], **_: Any) -> None:
@@ -169,16 +171,18 @@ def _handle_comment(*, root_dirs: list[str], **_: Any) -> None:
 def _handle_changelog(*, root_dirs: list[str], **_: Any) -> None:
     from core.changelog import update_all_repos_interactive
 
-    section_title("Update Changelogs", "📝")
+    section_title("Update Changelogs")
     update_all_repos_interactive(root_dirs)
+    wait_for_menu(console)
 
 
 def _handle_sync(*, root_dirs: list[str], **_: Any) -> None:
     import core.sync as sync
 
-    section_title("Sync Base Branches", "⏳")
-    console.print(ui_panel(sync.describe_sync_plan(), title="Sync Plan", compact=True))
+    section_title("Sync Base Branches")
+    console.print(sync.describe_sync_plan(), style="dim", markup=False)
     sync.main(root_dirs)
+    wait_for_menu(console)
 
 
 def _handle_maintenance(*, root_dirs: list[str], **_: Any) -> None:
@@ -187,10 +191,10 @@ def _handle_maintenance(*, root_dirs: list[str], **_: Any) -> None:
         run_dependency_maintenance_for_repo,
     )
 
-    section_title("Dependency Maintenance", "📦")
     selected = ask_action_repository(root_dirs, "Dependency Maintenance", allow_all=True)
     if isinstance(selected, list):
         run_dependency_maintenance_for_all_repos(selected)
+        wait_for_menu(console)
     elif selected is not None:
         run_dependency_maintenance_for_repo(selected[0], selected[1])
 
@@ -204,7 +208,7 @@ def _handle_coverage(*, root_dirs: list[str], **_: Any) -> None:
 def _handle_templates(*, root_dirs: list[str], **_: Any) -> None:
     from core.templates import run_templates_workflow
 
-    section_title("Governance & Templates", "📄")
+    section_title("Governance & Templates")
     run_templates_workflow(root_dirs)
 
 
@@ -218,10 +222,9 @@ WORKFLOW_ITEMS: tuple[WorkflowMenuItem, ...] = (
     WorkflowMenuItem("7", "Dependency Maintenance", "Audit stacks, Renovate PRs with Ollama, and runtime alignment.", _handle_maintenance),
     WorkflowMenuItem("8", "Code Coverage", "Audit coverage, check gitignores, and run test suites.", _handle_coverage),
     WorkflowMenuItem("9", "Governance & Templates", "Audit README/CHANGELOG/LICENSE and scaffold from dev-platform templates.", _handle_templates),
-    WorkflowMenuItem("q", "Quit", "Return to your shell.", None),
 )
 
-MENU_CHOICES: tuple[str, ...] = tuple(item.key for item in WORKFLOW_ITEMS)
+MENU_CHOICES: tuple[str, ...] = tuple(item.key for item in WORKFLOW_ITEMS) + ("?", "q")
 MENU_ALIASES: dict[str, str] = {
     "commit": "1",
     "merge": "2",
@@ -238,6 +241,7 @@ MENU_ALIASES: dict[str, str] = {
     "templates": "9",
     "docs": "9",
     "license": "9",
+    "help": "?",
     "quit": "q",
     "exit": "q",
 }
@@ -246,59 +250,31 @@ WORKFLOW_DISPATCH: dict[str, Callable[..., Any]] = {
 }
 
 
-def render_main_menu(
-    *,
-    mode_label: str,
-    root_dirs: list[str],
-    head_branch: str,
-    base_branch_strategy: str,
-) -> None:
-    root_count = len(root_dirs)
-    root_label = "root" if root_count == 1 else "roots"
-
-    console.print(
-        ui_banner(
-            "Dev Tools Control Deck",
-            mode=mode_label,
-            status_items=[
-                f"[bright_green]{root_count} {root_label}[/]",
-                f"head [white]{head_branch}[/]",
-                f"[dim]{base_branch_strategy}[/]",
-            ],
-        )
-    )
-
-    table = ui_table(
-        caption="Tapez un chiffre (1-9) ou une commande (commit, merge, deps, coverage, templates, sync, q).",
-    )
-    table.add_column("Key", justify="center", style="bold bright_yellow", no_wrap=True)
-    table.add_column("Workflow", style="bold bright_green", no_wrap=True)
-    table.add_column("What it does", style="white")
-
-    for item in WORKFLOW_ITEMS:
-        table.add_row(item.key, item.title, item.description)
-
-    console.print(table)
+def render_main_menu(*, mode_label: str, detailed: bool = False) -> None:
+    console.print(ui_banner("Command help" if detailed else "Workflows", mode=mode_label))
+    console.print()
+    if detailed:
+        table = Table.grid(padding=(0, 1))
+        table.add_column(style="bold cyan", no_wrap=True)
+        table.add_column(style="bold")
+        table.add_column()
+        for item in WORKFLOW_ITEMS:
+            aliases = ", ".join(alias for alias, key in MENU_ALIASES.items() if key == item.key)
+            table.add_row(item.key, aliases, item.description)
+        console.print(table)
+    else:
+        row_duration = 0.3 / len(WORKFLOW_ITEMS)
+        for item in WORKFLOW_ITEMS:
+            console.print(item.key, style="bold cyan", end=" ", highlight=False)
+            reveal_text(item.title, console, style="bold", duration=row_duration)
+    console.print()
+    console.print(ui_command_bar([("?", "Workflows" if detailed else "Command help"), ("q", "Quit")]))
 
 
 def ask_main_action() -> str:
-    while True:
-        raw = Prompt.ask(
-            "\n[bold bright_yellow]dev-tools[/][bold bright_green]>[/]",
-            default="q",
-            show_default=False,
-        )
-        resolved = resolve_console_command(
-            raw,
-            valid_choices=MENU_CHOICES,
-            aliases=MENU_ALIASES,
-            default="q",
-        )
-        if resolved is not None:
-            return resolved
-        console.print(
-            f"  [bright_yellow]Commande inconnue '{raw.strip()}'. Utilisez 1-9, commit, merge, deps, sync, coverage, templates ou q.[/]"
-        )
+    return ask_console_command(
+        "dev-tools", valid_choices=MENU_CHOICES, aliases=MENU_ALIASES, target_console=console,
+    )
 
 
 def render_repository_picker(
@@ -313,18 +289,18 @@ def render_repository_picker(
         caption=caption,
     )
     table.add_column("Key", justify="center", style="bold cyan", no_wrap=True)
-    table.add_column("Repository", style="bold white", no_wrap=True)
+    table.add_column("Repository", style="bold", no_wrap=True)
     table.add_column("Path", style="dim")
 
     if allow_all:
         table.add_row(
             "a",
-            "[bold green]ALL[/]",
+            "[bold cyan]ALL[/]",
             f"All {len(repositories)} repositories",
         )
     for index, (repo_name, repo_path) in enumerate(repositories, start=1):
-        table.add_row(str(index), repo_name, repo_path)
-    table.add_row("q", "Back", "Return to main menu")
+        table.add_row(str(index), escape(repo_name), escape(repo_path))
+    table.add_row("q", "Back", "")
 
     console.print(table)
 
@@ -340,21 +316,13 @@ def ask_repository(
         return None
 
     if len(repositories) == 1:
-        repo_name, repo_path = repositories[0]
-        console.print(
-            ui_panel(
-                f"[bold white]Repository:[/] [cyan]{repo_name}[/]\n[dim]{repo_path}[/]",
-                title=title,
-                compact=True,
-            )
-        )
         return repositories[0]
 
     repositories = sorted(repositories, key=lambda repo: repo[0].casefold())
     render_repository_picker(repositories, title=title, caption=caption, allow_all=allow_all)
     choices = (["a"] if allow_all else []) + [str(index) for index in range(1, len(repositories) + 1)] + ["q"]
     selected = Prompt.ask(
-        "\n[bold white]Repository[/]",
+        "\n[bold]Repository[/]",
         choices=choices,
         default="q",
         show_choices=False,
@@ -381,6 +349,8 @@ def ask_action_repository(
     from core.repositories import collect_repositories
 
     repositories = collect_repositories(root_dirs)
+    if len(repositories) != 1:
+        section_title(action)
     if not repositories:
         console.print(
             ui_panel(
@@ -389,6 +359,7 @@ def ask_action_repository(
                 tone="warning",
             )
         )
+        wait_for_menu(console)
         return None
 
     return ask_repository(
@@ -409,8 +380,8 @@ def render_review_target_menu() -> None:
         caption="Current changes are recommended when resuming unfinished work.",
     )
     table.add_column("Key", justify="center", style="bold cyan", no_wrap=True)
-    table.add_column("Scope", style="bold white", no_wrap=True)
-    table.add_column("Use when", style="white")
+    table.add_column("Scope", style="bold", no_wrap=True)
+    table.add_column("Use when", style="default")
     table.add_row("1", "Current changes", "You want to understand unfinished work.")
     table.add_row("2", "Staged changes", "You only want the next commit content.")
     table.add_row("3", "Compare with branch", "You want a feature branch overview.")
@@ -431,7 +402,7 @@ def ask_review_target() -> tuple[str, str | None] | None:
 
     render_review_target_menu()
     selected = Prompt.ask(
-        "\n[bold white]Review scope[/]",
+        "\n[bold]Review scope[/]",
         choices=list(REVIEW_TARGET_CHOICES),
         default="1",
         show_choices=False,
@@ -444,13 +415,13 @@ def ask_review_target() -> tuple[str, str | None] | None:
     if selected == "2":
         return REVIEW_TARGET_STAGED, None
     if selected == "3":
-        ref = Prompt.ask("[bold white]Base branch[/]", default="main").strip()
+        ref = Prompt.ask("[bold]Base branch[/]", default="main").strip()
         return REVIEW_TARGET_BRANCH, ref
     if selected == "5":
-        path = Prompt.ask("[bold white]Relative file path[/]").strip()
+        path = Prompt.ask("[bold]Relative file path[/]").strip()
         return REVIEW_TARGET_FILE, path
 
-    ref = Prompt.ask("[bold white]Commit or ref[/]", default="HEAD~1").strip()
+    ref = Prompt.ask("[bold]Commit or ref[/]", default="HEAD~1").strip()
     return REVIEW_TARGET_COMMIT, ref
 
 
@@ -460,9 +431,9 @@ def render_review_setup(repo_name: str, context) -> None:
     console.print(
         ui_panel(
             (
-                f"[bold white]Repository:[/] [cyan]{repo_name}[/]\n"
-                f"[bold white]Scope:[/] {context.label}\n"
-                f"[bold white]Files:[/] [cyan]{file_count} {file_label}[/]\n"
+                f"[bold]Repository:[/] [cyan]{escape(repo_name)}[/]\n"
+                f"[bold]Scope:[/] {escape(context.label)}\n"
+                f"[bold]Files:[/] [cyan]{file_count} {file_label}[/]\n"
                 "[dim]Read-only · French output[/]"
             ),
             title="Review Setup",
@@ -479,27 +450,28 @@ def render_code_review_explanation(repo_name: str, context, explanation) -> None
     console.print(
         ui_panel(
             (
-                f"[bold white]Repository:[/] [cyan]{repo_name}[/]\n"
-                f"[bold white]Scope:[/] {context.label}\n"
-                f"[bold white]Files:[/] {files_label}\n\n"
-                f"[bold cyan]{explanation.title or 'Explication du contexte'}[/]\n\n"
-                f"{explanation.overview or 'Aucune synthèse fournie.'}\n\n"
-                f"{explanation.technical_context or ''}"
+                f"[bold]Repository:[/] [cyan]{escape(repo_name)}[/]\n"
+                f"[bold]Scope:[/] {escape(context.label)}\n"
+                f"[bold]Files:[/] {escape(files_label)}\n\n"
+                f"[bold cyan]{escape(explanation.title or 'Explication du contexte')}[/]\n\n"
+                f"{escape(explanation.overview or 'Aucune synthèse fournie.')}\n\n"
+                f"{escape(explanation.technical_context or '')}"
             ).strip(),
             title="Review Result",
+            border_style="green",
         )
     )
 
     sections = [
         ("Important Files", explanation.important_files, "info"),
-        ("Behavior", explanation.behavior, "success"),
+        ("Behavior", explanation.behavior, "info"),
         ("Points To Check", explanation.points_to_check, "warning"),
         ("Risks", explanation.risks, "danger"),
     ]
     for title, items, tone in sections:
         if not items:
             continue
-        body = "\n".join(f"- {item}" for item in items)
+        body = "\n".join(f"- {escape(item)}" for item in items)
         console.print(ui_panel(body, title=title, tone=tone))
 
 
@@ -511,10 +483,10 @@ def render_comment_plan(repo_name: str, context, plan) -> None:
     console.print(
         ui_panel(
             (
-                f"[bold white]Repository:[/] [cyan]{repo_name}[/]\n"
-                f"[bold white]Target:[/] {context.label}\n"
-                f"[bold white]Changed files:[/] {files_label}\n\n"
-                f"{plan.summary or 'No summary provided.'}"
+                f"[bold]Repository:[/] [cyan]{escape(repo_name)}[/]\n"
+                f"[bold]Target:[/] {escape(context.label)}\n"
+                f"[bold]Changed files:[/] {escape(files_label)}\n\n"
+                f"{escape(plan.summary or 'No summary provided.')}"
             ),
             title="Comment Preview",
         )
@@ -534,14 +506,13 @@ def render_comment_plan(repo_name: str, context, plan) -> None:
         console.print(
             ui_panel(
                 (
-                    f"[bold white]File:[/] [cyan]{suggestion.file}[/]\n"
-                    f"[bold white]Placement:[/] {suggestion.placement} anchor\n"
-                    f"[bold white]Anchor:[/] {suggestion.anchor}\n\n"
-                    f"[bold white]Comment to insert:[/]\n{suggestion.comment}\n\n"
-                    f"[bold white]Why:[/] {suggestion.reason or 'Not specified.'}"
+                    f"[bold]File:[/] [cyan]{escape(suggestion.file)}[/]\n"
+                    f"[bold]Placement:[/] {escape(suggestion.placement)} anchor\n"
+                    f"[bold]Anchor:[/] {escape(suggestion.anchor)}\n\n"
+                    f"[bold]Comment to insert:[/]\n{escape(suggestion.comment)}\n\n"
+                    f"[bold]Why:[/] {escape(suggestion.reason or 'Not specified.')}"
                 ),
                 title=f"Suggested Comment {index}",
-                tone="success",
             )
         )
 
@@ -549,7 +520,7 @@ def render_comment_plan(repo_name: str, context, plan) -> None:
         ui_panel(
             "Review each suggestion before applying. No source file has been modified yet.",
             title="Confirmation Required",
-            tone="accent",
+            tone="warning",
             compact=True,
         )
     )
@@ -557,9 +528,9 @@ def render_comment_plan(repo_name: str, context, plan) -> None:
 
 def render_comment_application_report(report) -> None:
     table = ui_table(title="Application Report", show_lines=True)
-    table.add_column("File", style="bold white", no_wrap=True)
+    table.add_column("File", style="bold", no_wrap=True)
     table.add_column("Status", justify="center", no_wrap=True)
-    table.add_column("Details", style="white")
+    table.add_column("Details", style="default")
 
     status_styles = {
         "applied": "green",
@@ -570,15 +541,15 @@ def render_comment_application_report(report) -> None:
     for result in report.results:
         style = status_styles.get(result.status, "white")
         table.add_row(
-            result.suggestion.file,
+            escape(result.suggestion.file),
             f"[{style}]{result.status.upper()}[/]",
-            result.message,
+            escape(result.message),
         )
 
     console.print(table)
 
     if report.modified_files:
-        files = ", ".join(report.modified_files)
+        files = escape(", ".join(report.modified_files))
         console.print(
             ui_panel(
                 f"Updated source files: {files}",
@@ -588,7 +559,7 @@ def render_comment_application_report(report) -> None:
             )
         )
     elif report.simulated_files:
-        files = ", ".join(report.simulated_files)
+        files = escape(", ".join(report.simulated_files))
         console.print(
             ui_panel(
                 f"Dry-run only. Files that would be updated: {files}",
@@ -611,7 +582,7 @@ def run_review_workflow(root_dirs: list[str]) -> None:
     from core.repositories import collect_repositories
     from core.review import ReviewContextError, collect_review_context, generate_code_review
 
-    section_title("Review Code", "🔎")
+    section_title("Review Code")
 
     repositories = collect_repositories(root_dirs)
     if not repositories:
@@ -622,6 +593,7 @@ def run_review_workflow(root_dirs: list[str]) -> None:
                 tone="warning",
             )
         )
+        wait_for_menu(console)
         return
 
     selected_repo = ask_review_repository(repositories)
@@ -629,22 +601,25 @@ def run_review_workflow(root_dirs: list[str]) -> None:
         return
 
     repo_name, repo_path = selected_repo
+    section_title(f"Review scope · {repo_name}")
     selected_target = ask_review_target()
     if selected_target is None:
         return
 
     target, ref = selected_target
+    clear_screen(console)
 
     try:
         context = collect_review_context(repo_path, target, ref)
     except ReviewContextError as error:
         console.print(
             ui_panel(
-                str(error),
+                escape(str(error)),
                 title="Review Context Error",
                 tone="danger",
             )
         )
+        wait_for_menu(console)
         return
 
     render_review_setup(repo_name, context)
@@ -652,8 +627,9 @@ def run_review_workflow(root_dirs: list[str]) -> None:
     with console.status("[bold cyan]Generating French review explanation...[/]", spinner="dots"):
         explanation = generate_code_review(repo_name, context)
 
-    clear_screen(console, label=f"Review · {repo_name}")
+    clear_screen(console)
     render_code_review_explanation(repo_name, context, explanation)
+    wait_for_menu(console)
 
 
 def run_comment_workflow(root_dirs: list[str]) -> None:
@@ -666,7 +642,7 @@ def run_comment_workflow(root_dirs: list[str]) -> None:
     )
     from utils.console import ask_yes_no
 
-    section_title("Comment Code", "💬")
+    section_title("Comment Code")
 
     repositories = collect_repositories(root_dirs)
     if not repositories:
@@ -677,6 +653,7 @@ def run_comment_workflow(root_dirs: list[str]) -> None:
                 tone="warning",
             )
         )
+        wait_for_menu(console)
         return
 
     selected_repo = ask_review_repository(repositories)
@@ -684,31 +661,35 @@ def run_comment_workflow(root_dirs: list[str]) -> None:
         return
 
     repo_name, repo_path = selected_repo
+    section_title(f"Review scope · {repo_name}")
     selected_target = ask_review_target()
     if selected_target is None:
         return
 
     target, ref = selected_target
+    clear_screen(console)
 
     try:
         context = collect_review_context(repo_path, target, ref)
     except ReviewContextError as error:
         console.print(
             ui_panel(
-                str(error),
+                escape(str(error)),
                 title="Comment Context Error",
                 tone="danger",
             )
         )
+        wait_for_menu(console)
         return
 
     with console.status("[bold cyan]Generating source comment suggestions...[/]", spinner="dots"):
         plan = generate_review_comments(repo_name, context)
 
-    clear_screen(console, label=f"Comments · {repo_name}")
+    clear_screen(console)
     render_comment_plan(repo_name, context, plan)
 
     if not plan.has_comments:
+        wait_for_menu(console)
         return
     if not ask_yes_no("Apply these comments to source files?", default="n"):
         console.print(
@@ -719,10 +700,13 @@ def run_comment_workflow(root_dirs: list[str]) -> None:
                 compact=True,
             )
         )
+        wait_for_menu(console)
         return
 
+    clear_screen(console)
     report = apply_review_comments(repo_path, context, plan)
     render_comment_application_report(report)
+    wait_for_menu(console)
 
 
 def run_selected_action(
@@ -765,20 +749,18 @@ def main(argv: list[str] | None = None) -> None:
     elif args.prod:
         set_dry_run(False)
 
-    # Banner
-    print(f"\n[bold green]{figlet_format('Dev Tools', font='slant')}[/]")
-
     mode_label = "DRY RUN" if args.dry_run else "PRODUCTION"
     base_branch_strategy = describe_base_branch_strategy(DEFAULT_REMOTE)
+    detailed = False
 
     while True:
-        render_main_menu(
-            mode_label=mode_label,
-            root_dirs=ROOT_DIRS,
-            head_branch=DEFAULT_HEAD_BRANCH,
-            base_branch_strategy=base_branch_strategy,
-        )
+        clear_screen(console)
+        render_main_menu(mode_label=mode_label, detailed=detailed)
         choice = ask_main_action()
+        if choice == "?":
+            detailed = not detailed
+            continue
+        detailed = False
         should_continue = run_selected_action(
             choice,
             root_dirs=ROOT_DIRS,
@@ -788,7 +770,6 @@ def main(argv: list[str] | None = None) -> None:
         if not should_continue:
             break
 
-    print(f"\n[bold cyan]{figlet_format('All Done!', font='slant')}[/]")
 
 if __name__ == "__main__":
     main()

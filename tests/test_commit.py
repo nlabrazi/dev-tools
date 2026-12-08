@@ -20,7 +20,7 @@ class CommitTargetTests(unittest.TestCase):
             "core.commit.DEFAULT_REMOTE", "origin"
         ), patch("core.commit.get_current_branch", return_value="feat/api"), patch(
             "core.commit.git_command"
-        ) as git_command, patch("core.commit.print"):
+        ) as git_command, patch("core.commit.print_status"):
             target = resolve_auto_commit_target("/tmp/repo")
 
         self.assertIsNone(target)
@@ -37,7 +37,7 @@ class CommitTargetTests(unittest.TestCase):
             "core.commit.DEFAULT_REMOTE", "fork"
         ), patch("core.commit.get_current_branch", return_value="staging"), patch(
             "core.commit.git_command", return_value=remote_check
-        ) as git_command, patch("core.commit.print"):
+        ) as git_command, patch("core.commit.print_status"):
             target = resolve_auto_commit_target("/tmp/repo")
 
         self.assertEqual(target, ("fork", "staging"))
@@ -54,7 +54,7 @@ class CommitTargetTests(unittest.TestCase):
             stdout="",
             stderr="",
         )
-        with patch("core.commit.git_command", return_value=push_result) as git_command, patch("core.commit.print"):
+        with patch("core.commit.git_command", return_value=push_result) as git_command, patch("core.commit.print_status"):
             pushed = push_head_to_branch("/tmp/repo", "fork", "staging")
 
         self.assertEqual(pushed, "pushed")
@@ -65,7 +65,7 @@ class CommitTargetTests(unittest.TestCase):
 
     def test_commit_with_message_returns_dry_run_without_git_commit(self) -> None:
         with patch("core.commit.is_dry_run", return_value=True), patch("core.commit.git_command") as git_command, patch(
-            "core.commit.print"
+            "core.commit.print_status"
         ):
             status = commit_with_message("/tmp/repo", "feat: add feature")
 
@@ -74,7 +74,7 @@ class CommitTargetTests(unittest.TestCase):
 
     def test_push_head_to_branch_returns_dry_run_without_git_push(self) -> None:
         with patch("core.commit.is_dry_run", return_value=True), patch("core.commit.git_command") as git_command, patch(
-            "core.commit.print"
+            "core.commit.print_status"
         ):
             status = push_head_to_branch("/tmp/repo", "fork", "staging")
 
@@ -120,7 +120,7 @@ class AutoCommitWorkflowTests(unittest.TestCase):
         with patch("core.commit.iter_git_repositories") as iter_repos, patch(
             "core.commit.git_status_porcelain", return_value=[]
         ) as status, patch("core.commit.console.print") as console_print, patch(
-            "core.commit.print"
+            "core.commit.print_status"
         ) as print_mock:
             results = auto_commit_all_repos(["/tmp/first", "/tmp/second"], selected_repo_path="/tmp/second/repo")
 
@@ -155,7 +155,7 @@ class AutoCommitWorkflowTests(unittest.TestCase):
             "core.commit.console.status",
             return_value=nullcontext(),
         ), patch("core.commit.console.print") as console_print, patch(
-            "core.commit.print"
+            "core.commit.print_status"
         ) as print_mock:
             results = auto_commit_repository("/tmp/pers/nlabrazi", repo_name="nlabrazi")
 
@@ -178,7 +178,7 @@ class AutoCommitWorkflowTests(unittest.TestCase):
             return_value=None,
         ), patch("core.commit.commit_with_message") as commit_with_message, patch(
             "core.commit.console.print"
-        ), patch("core.commit.print"):
+        ), patch("core.commit.print_status"):
             results = auto_commit_all_repos(["/tmp/root"])
 
         self.assertEqual(results, {"committed": 0, "pushed": 0})
@@ -209,7 +209,7 @@ class AutoCommitWorkflowTests(unittest.TestCase):
         ) as push_head_to_branch_mock, patch(
             "core.commit.console.status",
             return_value=nullcontext(),
-        ), patch("core.commit.console.print"), patch("core.commit.print"):
+        ), patch("core.commit.console.print"), patch("core.commit.print_status"):
             results = auto_commit_all_repos(["/tmp/root"])
 
         self.assertEqual(results, {"committed": 1, "pushed": 1})

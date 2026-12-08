@@ -14,7 +14,7 @@ from rich.prompt import Prompt
 from core.config import resolve_templates_dir
 from core.repositories import iter_git_repositories
 from utils.common import is_dry_run
-from utils.console import ask_yes_no, ui_panel, ui_table
+from utils.console import ask_yes_no, clear_screen, ui_table, wait_for_menu
 
 console = Console()
 
@@ -357,20 +357,13 @@ def write_rendered_file(target_path: Path, content: str) -> str:
 def run_templates_workflow(root_dirs: list[str]) -> None:
     """Interactive CLI workflow to audit governance files and scaffold from dev-platform templates."""
     templates_dir = resolve_templates_dir()
-    console.print(
-        ui_panel(
-            f"Templates directory: [cyan]{templates_dir}[/]",
-            title="Governance & Templates",
-            compact=True,
-        )
-    )
-
     repos: list[tuple[str, str]] = []
     for root_dir in root_dirs:
         repos.extend(iter_git_repositories(root_dir))
 
     if not repos:
         console.print("[yellow]⚠️ No repositories found.[/]")
+        wait_for_menu(console)
         return
 
     action = Prompt.ask(
@@ -381,9 +374,10 @@ def run_templates_workflow(root_dirs: list[str]) -> None:
     if action == "q":
         return
 
+    clear_screen(console)
     if action == "1":
         table = ui_table(title="Repository Governance Audit")
-        table.add_column("Repository", style="bold white", no_wrap=True)
+        table.add_column("Repository", style="bold", no_wrap=True)
         table.add_column("README", justify="center")
         table.add_column("CHANGELOG", justify="center")
         table.add_column("LICENSE", justify="center")
@@ -401,8 +395,10 @@ def run_templates_workflow(root_dirs: list[str]) -> None:
                 "; ".join(res.issues) if res.issues else "[green]OK[/]",
             )
         console.print(table)
+        wait_for_menu(console)
         return
 
+    console.print(f"Template directory: {templates_dir}", style="dim", markup=False)
     for idx, (name, path) in enumerate(repos, start=1):
         console.print(f"  [{idx}] {name} [dim]({path})[/]")
     choice = Prompt.ask("Select repository number (or q)", default="q").strip()
@@ -411,6 +407,7 @@ def run_templates_workflow(root_dirs: list[str]) -> None:
     idx = int(choice) - 1
     if not (0 <= idx < len(repos)):
         console.print("[yellow]Invalid selection.[/]")
+        wait_for_menu(console)
         return
 
     repo_name, repo_path = repos[idx]
@@ -449,3 +446,5 @@ def run_templates_workflow(root_dirs: list[str]) -> None:
         )
         status = write_rendered_file(target_dir / "README.md", rendered)
         console.print(f"  README.md: [bold]{status}[/]")
+
+    wait_for_menu(console)

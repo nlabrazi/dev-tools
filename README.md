@@ -51,16 +51,16 @@
 
 <p align="center">
   <a href="https://github.com/nlabrazi/dev-tools">
-    <img src="public/assets/images/screenshot.png" alt="Dev Tools Screenshot" width="100%" />
+    <img src="public/assets/images/screenshot.png" alt="Dev Tools workflow menu in dry-run mode" width="100%" />
   </a>
 </p>
 
 <a id="description"></a>
 ### ℹ️ Description
 
-Dev Tools is a Python CLI control deck designed to automate local Git, dependency maintenance, code coverage, and repository governance workflows across multiple repositories. It features a compact retro **Amstrad CPC** phosphor terminal interface, guides every step interactively, supports `--dry-run` simulation, and asks for explicit confirmation before mutating files or Git references.
+Dev Tools is a Python CLI control deck designed to automate local Git, dependency maintenance, code coverage, and repository governance workflows across multiple repositories. It guides each workflow in the terminal, supports `--dry-run` simulation, and asks for explicit confirmation before mutating files or Git references.
 
-- 🖥️ **Amstrad Console UI**: compact double-border status headers, screen-clearing workflow transitions (`DEVTOOLS_NO_CLEAR=1` to disable), and an interactive `dev-tools>` command prompt accepting both menu keys (`1-9`, `q`) and aliases (`commit`, `merge`, `deps`, `coverage`, `templates`, `sync`, etc.).
+- 🖥️ **Terminal navigation** keeps the current action and its result on screen until you press Enter to return. Type `?` for command descriptions and aliases. Cyan identifies navigation and information, green marks success, yellow flags warnings and confirmations, and red signals errors or danger. Status labels also work in monochrome.
 - 🔧 **`[1] Auto Commit`**: interactive staging, commit, and push on the configured integration branch (`staging`) with message preview and Ollama/heuristic Conventional Commit generation.
 - 🔁 **`[2] Merge`**: Pull Request creation and auto-merge between integration and base branches via `gh`, with automatic post-merge `staging` synchronization.
 - 🔎 **`[3] Review Code`** & 💬 **`[4] Comment Code`**: read-only Ollama-assisted code explanations in French and conservative, preview-confirmed source comment suggestions.
@@ -151,7 +151,8 @@ Key environment variables:
 - `DEVTOOLS_REMOTE`: default Git remote (default: `origin`).
 - `DEVTOOLS_TEMPLATES_DIR`: canonical templates directory consumed by `[9] Governance & Templates` (default: `../dev-platform/templates`).
 - `DEVTOOLS_GIT_TIMEOUT` / `GH_PR_MERGE_TIMEOUT`: Git command timeout (`60s`) and PR merge confirmation timeout (`90s`).
-- `DEVTOOLS_NO_CLEAR`: set to `1` to disable screen-clearing transitions between workflows.
+- Set `DEVTOOLS_NO_CLEAR=1` to keep a continuous transcript and skip return prompts and text animations. Redirected input or output also uses this behavior.
+- Set `DEVTOOLS_NO_ANIMATION=1` for instant text while keeping the interactive screens. Each time the main menu opens, its workflow names appear in order with a typing effect that takes about 0.3 seconds in total. Command help appears immediately. Workflow headings and Git previews reveal their opening characters in up to four 25 ms steps.
 - `ENABLE_OLLAMA`: `1` enabled, `0` disabled.
 - `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT`, `OLLAMA_NUM_CTX`: Ollama connection and model configuration.
 - `OLLAMA_MAX_REVIEW_DIFF_CHARS` (`12000`) & `OLLAMA_MAX_REVIEW_FILE_CHARS` (`14000`): context limits for review prompts.

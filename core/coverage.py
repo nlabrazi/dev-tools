@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
 from rich.prompt import Prompt
 
-from utils.console import ask_yes_no, clear_screen, ui_panel, ui_table
+from utils.console import ask_yes_no, clear_screen, ui_panel, ui_table, wait_for_menu
 
 console = Console()
 
@@ -455,7 +455,7 @@ def audit_coverage_with_progress(
                 task_id,
                 total=total or 1,
                 completed=current,
-                description=f"[cyan]({current}/{total})[/] {description} · [bold white]{repo_name}[/]",
+                description=f"[cyan]({current}/{total})[/] {description} · [bold]{repo_name}[/]",
             )
 
         return audit_coverage(
@@ -495,7 +495,7 @@ def render_coverage_audit(
         for p in group:
             tag = "  [bold yellow]⚠ .gitignore[/]" if p.missing_ignore else ""
             if p.skip:
-                out.print(f"  [white]{p.name:<24}[/] [dim]{p.skip}[/]")
+                out.print(f"  [default]{p.name:<24}[/] [dim]{p.skip}[/]")
                 continue
 
             if len(p.measured) == 1:
@@ -503,14 +503,14 @@ def render_coverage_audit(
                 action_str = f" [dim]({u.how})[/]" if u.status == OK and u.how else ""
                 files_str = f"{plural(u.tests, 'fichier')} de test"
                 sub_rel = f"{rel_str(u.rel)} · " if u.rel != Path('.') else ""
-                out.print(f"  [bold white]{p.name:<24}[/] [cyan]{sub_rel}{u.stack}[/] · {files_str}{action_str}{tag}")
+                out.print(f"  [bold]{p.name:<24}[/] [cyan]{sub_rel}{u.stack}[/] · {files_str}{action_str}{tag}")
                 if u.status != OK:
                     out.print(f"  {' ' * 24} [{style_name}]→ {u.action}[/]")
                 if details:
                     for note in u.notes:
                         out.print(f"  {' ' * 24} [dim]· {note}[/]")
             else:
-                out.print(f"  [bold white]{p.name}[/]{tag}")
+                out.print(f"  [bold]{p.name}[/]{tag}")
                 for u in p.measured:
                     u_mark, u_style, _ = SECTIONS[u.status]
                     action_str = f" [dim]({u.how})[/]" if u.status == OK and u.how else ""
@@ -527,7 +527,7 @@ def render_coverage_audit(
         out.print(f"\n[bold yellow]⚠ .GITIGNORE À COMPLÉTER ({len(missing_ignore_projects)})[/]")
         for p in missing_ignore_projects:
             rules = "   ".join(f"[bold cyan]{r}[/]" for r in p.missing_ignore)
-            out.print(f"  [bold white]{p.name:<24}[/] {rules}")
+            out.print(f"  [bold]{p.name:<24}[/] {rules}")
         out.print("  [dim]Sans « / » initial, coverage/ couvre aussi les sous-dossiers (monorepos).[/]")
 
 
@@ -608,11 +608,11 @@ def run_repo_coverage(
         )
         return False
 
-    details_lines = [f"[bold white]Projet:[/] [cyan]{project.name}[/]"]
+    details_lines = [f"[bold]Projet:[/] [cyan]{project.name}[/]"]
     for unit, cmd, cwd in commands:
         sub_label = f" ({rel_str(unit.rel)})" if len(commands) > 1 else ""
-        details_lines.append(f"[bold white]Dossier{sub_label}:[/] [dim]{cwd}[/]")
-        details_lines.append(f"[bold white]Commande{sub_label}:[/] [bold green]{cmd}[/]")
+        details_lines.append(f"[bold]Dossier{sub_label}:[/] [dim]{cwd}[/]")
+        details_lines.append(f"[bold]Commande{sub_label}:[/] [bold cyan]{cmd}[/]")
 
     out.print(
         ui_panel(
@@ -627,7 +627,7 @@ def run_repo_coverage(
         if not ask_yes_no(f"Lancer « {prompt_label} » maintenant ?", default="y"):
             out.print("[yellow]Exécution annulée.[/]")
             return False
-        clear_screen(out, label=f"Coverage · {project.name}")
+        clear_screen(out)
 
     all_ok = True
     for unit, cmd, cwd in commands:
@@ -675,7 +675,7 @@ def run_all_repos_coverage(
     names_preview = ", ".join(p.name for p in ordered)
     out.print(
         ui_panel(
-            f"[bold white]Projets ({len(ordered)}):[/] [cyan]{names_preview}[/]",
+            f"[bold]Projets ({len(ordered)}):[/] [cyan]{names_preview}[/]",
             title="Exécution Coverage · ALL",
             compact=True,
         )
@@ -688,7 +688,7 @@ def run_all_repos_coverage(
         out.print("[yellow]Exécution annulée.[/]")
         return []
 
-    clear_screen(out, label="Coverage · ALL")
+    clear_screen(out)
     results: list[tuple[str, bool]] = []
     total = len(ordered)
     for idx, proj in enumerate(ordered, start=1):
@@ -701,7 +701,7 @@ def run_all_repos_coverage(
         title=f"Bilan Coverage · Tous les Projets ({total})",
         show_lines=True,
     )
-    table.add_column("Projet", style="bold white", no_wrap=True)
+    table.add_column("Projet", style="bold", no_wrap=True)
     table.add_column("Suites", justify="center", style="cyan", no_wrap=True)
     table.add_column("Statut", justify="center", no_wrap=True)
 
@@ -749,7 +749,7 @@ def fix_missing_gitignores(
 
     out.print()
     table = ui_table(title="Fichiers .gitignore à mettre à jour")
-    table.add_column("Dépôt", style="bold white")
+    table.add_column("Dépôt", style="bold")
     table.add_column("Règles à ajouter", style="bold cyan")
 
     for p in targets:
@@ -791,16 +791,14 @@ def fix_missing_gitignores(
 def run_coverage_workflow(root_dirs: list[str]) -> None:
     from run import section_title
 
-    section_title("Code Coverage", "📊")
-
     while True:
+        section_title("Code Coverage")
         table = ui_table(
-            title="Code Coverage Workflows",
             caption="Choisissez une action, ou q pour revenir au menu principal.",
         )
         table.add_column("Clé", justify="center", style="bold cyan", no_wrap=True)
-        table.add_column("Action", style="bold white", no_wrap=True)
-        table.add_column("Description", style="white")
+        table.add_column("Action", style="bold", no_wrap=True)
+        table.add_column("Description", style="default")
 
         table.add_row("1", "Audit global", "Synthèse de l'état du coverage sur l'ensemble des dépôts.")
         table.add_row("2", "Audit détaillé", "Versions installées, dépendances transitives, runners et tests E2E.")
@@ -811,7 +809,7 @@ def run_coverage_workflow(root_dirs: list[str]) -> None:
         console.print(table)
 
         choice = Prompt.ask(
-            "\n[bold white]Action coverage[/]",
+            "\n[bold]Action coverage[/]",
             choices=["1", "2", "3", "4", "q"],
             default="1",
             show_choices=False,
@@ -820,12 +818,12 @@ def run_coverage_workflow(root_dirs: list[str]) -> None:
         if choice == "q":
             break
 
+        clear_screen(console)
         if choice in ("1", "2"):
             projects = audit_coverage_with_progress(
                 root_dirs,
                 description="Audit coverage",
             )
-            clear_screen(console, label="Audit Coverage")
             render_coverage_audit(projects, details=(choice == "2"))
 
         elif choice == "3":
@@ -836,6 +834,7 @@ def run_coverage_workflow(root_dirs: list[str]) -> None:
             measured = [p for p in projects if p.measured]
             if not measured:
                 console.print(ui_panel("Aucun projet mesurable trouvé.", title="Rien à tester", tone="warning"))
+                wait_for_menu(console, "Code Coverage")
                 continue
 
             from run import ask_repository
@@ -853,6 +852,8 @@ def run_coverage_workflow(root_dirs: list[str]) -> None:
             elif selected is not None:
                 target_proj = next(p for p in measured if str(p.path) == selected[1])
                 run_repo_coverage(target_proj)
+            else:
+                continue
 
         elif choice == "4":
             projects = audit_coverage_with_progress(
@@ -860,3 +861,5 @@ def run_coverage_workflow(root_dirs: list[str]) -> None:
                 description="Vérification des .gitignore",
             )
             fix_missing_gitignores(projects)
+
+        wait_for_menu(console, "Code Coverage")

@@ -84,7 +84,7 @@ def format_pr_decision_badge(pr: RenovatePRInfo) -> str:
 
 
 def render_project_dashboard(report: AuditReport, *, target_console: Console | None = None) -> None:
-    """Compact single-screen Amstrad dashboard (replaces 3 stacked panels with <= 14 crisp lines)."""
+    """Show the latest audit and its available actions."""
     out = target_console or console
     gs = report.git_state
     rc = report.renovate_config
@@ -117,10 +117,10 @@ def render_project_dashboard(report: AuditReport, *, target_console: Console | N
 
     out.print(
         ui_banner(
-            f"{report.repo_name} · État du Projet",
+            f"{report.repo_name} · Dernier audit",
             mode=mode_label,
             status_items=[
-                f"[white]{gs.branch}[/] ({branch_state})",
+                f"[default]{gs.branch}[/] ({branch_state})",
                 renovate_chip,
             ],
             tone=banner_tone,
@@ -147,14 +147,14 @@ def render_project_dashboard(report: AuditReport, *, target_console: Console | N
                 dot = "🔴"
             else:
                 dot = "⚪"
-            rt_chips.append(f"[white]{row.component}[/] [bright_green]{ver}[/] {dot}")
-        body_lines.append(f"  [bold bright_yellow]Runtimes[/]   {'  ·  '.join(rt_chips)}   [dim]│[/]   [bold bright_yellow]CI[/] {ci_chip}")
+            rt_chips.append(f"[default]{row.component}[/] [cyan]{ver}[/] {dot}")
+        body_lines.append(f"  [bold]Runtimes[/]   {'  ·  '.join(rt_chips)}   [dim]│[/]   [bold]CI[/] {ci_chip}")
     else:
-        body_lines.append(f"  [bold bright_yellow]CI[/]         {ci_chip}")
+        body_lines.append(f"  [bold]CI[/]         {ci_chip}")
 
     # 2. Updates (open PRs, explicit Detected Dependencies updates, or pending items)
     if report.open_prs:
-        body_lines.append(f"  [bold bright_yellow]PRs ({len(report.open_prs)})[/]")
+        body_lines.append(f"  [bold]PRs ({len(report.open_prs)})[/]")
         for pr in report.open_prs[:6]:
             badge = format_pr_decision_badge(pr)
             pkg_summary = (
@@ -162,56 +162,52 @@ def render_project_dashboard(report: AuditReport, *, target_console: Console | N
                 if pr.updates
                 else pr.title
             )
-            body_lines.append(f"    • [bold bright_yellow]#{pr.number}[/] {badge} [white]{pkg_summary}[/]")
+            body_lines.append(f"    • [bold]#{pr.number}[/] {badge} [default]{pkg_summary}[/]")
     elif db.detected_updates:
         shown = db.detected_updates[:6]
         extra = f" [dim](+{len(db.detected_updates) - 6} autre(s))[/]" if len(db.detected_updates) > 6 else ""
-        body_lines.append(f"  [bold bright_yellow]Mises à jour[/] ({len(db.detected_updates)} détectée(s)){extra}")
+        body_lines.append(f"  [bold]Mises à jour[/] ({len(db.detected_updates)} détectée(s)){extra}")
         for upd in shown:
-            tag = "[bold red]MAJOR[/]" if upd.update_type == "major" else f"[bright_green]{upd.update_type.upper()}[/]"
+            tag = "[bold red]MAJOR[/]" if upd.update_type == "major" else f"[cyan]{upd.update_type.upper()}[/]"
             body_lines.append(
-                f"    • [white]{upd.package}[/]  [dim]{upd.from_version} →[/] [bold bright_green]{upd.to_version}[/]  ({tag})"
+                f"    • [default]{upd.package}[/]  [dim]{upd.from_version} →[/] [bold]{upd.to_version}[/]  ({tag})"
             )
     elif db.pending_or_rate_limited_items:
         body_lines.append(
-            f"  [bold bright_yellow]En attente[/]   {len(db.pending_or_rate_limited_items)} item(s) sur Dashboard #{db.issue_number or '?'}"
+            f"  [bold]En attente[/]   {len(db.pending_or_rate_limited_items)} item(s) sur Dashboard #{db.issue_number or '?'}"
         )
         for raw_item in db.pending_or_rate_limited_items[:5]:
             pkg, from_ver, to_ver, upd_type = parse_dashboard_pending_update(raw_item)
             if to_ver == "UNKNOWN":
-                body_lines.append(f"    • [white]{raw_item[:95]}[/]")
+                body_lines.append(f"    • [default]{raw_item[:95]}[/]")
             else:
                 ver_label = f"{from_ver} → {to_ver}" if from_ver != "UNKNOWN" else f"→ {to_ver}"
-                body_lines.append(f"    • [white]{pkg}[/] [dim]({ver_label}, {upd_type})[/]")
+                body_lines.append(f"    • [default]{pkg}[/] [dim]({ver_label}, {upd_type})[/]")
 
     # 3. Mend lookup warnings (if any)
     if db.lookup_warnings:
         body_lines.append(
-            f"  [bold red]Mend ⚠️[/]      Lookup échoué : [white]{', '.join(db.lookup_warnings[:4])}[/]"
+            f"  [bold red]Mend ⚠️[/]      Lookup échoué : [default]{', '.join(db.lookup_warnings[:4])}[/]"
         )
 
     # 4. Crisp action hint(s) — zero duplication
     hints: list[str] = []
     if not rc.exists or not rc.extends_dev_platform:
-        hints.append("[bold bright_yellow][1][/] Aligner Renovate")
+        hints.append("[bold cyan][1][/] Aligner Renovate")
     for row in report.env_matrix:
         if row.drift_status == DRIFT_PROBLEMATIC:
-            hints.append(f"[bold red]Drift {row.component}[/] ({row.drift_details}) → [bold bright_yellow][1][/]")
+            hints.append(f"[bold red]Drift {row.component}[/] ({row.drift_details}) → [bold cyan][1][/]")
     if gs.venv_exists and gs.venv_has_pip is False and any("pip install" in r for r in report.reservations):
-        hints.append("Migrer deploy.sh vers uv pip → [bold bright_yellow][1][/]")
+        hints.append("Migrer deploy.sh vers uv pip → [bold cyan][1][/]")
     if gs.untracked_venv_entries:
-        hints.append(f"Exclure {', '.join(gs.untracked_venv_entries)} → [bold bright_yellow][1][/]")
+        hints.append(f"Exclure {', '.join(gs.untracked_venv_entries)} → [bold cyan][1][/]")
     if report.open_prs or db.pending_or_rate_limited_items or db.detected_updates:
-        hints.append("[bold bright_yellow][2][/] Bumper sur staging")
+        hints.append("[bold cyan][2][/] Bumper sur staging")
 
     if hints:
-        body_lines.append(f"  [bold bright_yellow]À faire[/]    {'  │  '.join(hints)}")
-    else:
-        dash_note = f" (Dashboard #{db.issue_number})" if db.issue_number else ""
-        body_lines.append(
-            f"  [bold bright_green]Statut[/]     ✅ Tout est propre et aligné{dash_note}. "
-            "[dim]([2] vérifie aussi npm outdated local)[/]"
-        )
+        body_lines.append(f"  [bold]À faire[/]    {'  │  '.join(hints)}")
+    elif not db.lookup_warnings:
+        body_lines.append("  [dim]Aucune mise à jour listée dans cet audit.[/]")
 
     out.print("\n".join(body_lines))
 
@@ -233,7 +229,7 @@ def _overall_status_badge(status: str) -> str:
         "AWAITING FINAL RUNTIME / CI CHECK": "[bold yellow]🟡 À VÉRIFIER[/]",
         "UP TO DATE": "[bold green]✅ À JOUR[/]",
     }
-    return badges.get(status, f"[white]{status}[/]")
+    return badges.get(status, f"[default]{status}[/]")
 
 
 def render_all_repos_maintenance_summary(
@@ -255,7 +251,7 @@ def render_all_repos_maintenance_summary(
         caption="Trié par priorité (urgences et mises à jour en tête).",
         show_lines=True,
     )
-    table.add_column("Dépôt", style="bold white", no_wrap=True)
+    table.add_column("Dépôt", style="bold", no_wrap=True)
     table.add_column("Renovate", no_wrap=True)
     table.add_column("Runtimes")
     table.add_column("PRs / Pending", justify="center", no_wrap=True)
@@ -359,10 +355,10 @@ def render_renovate_pr_analysis(pr: RenovatePRInfo, *, target_console: Console |
     )
 
     lines = [
-        f"[bold white]PR #{pr.number}:[/] [cyan]{pr.title}[/]",
-        f"[bold white]Branches:[/] {pr.head_branch} → {pr.base_branch}  [dim]|[/]  [bold white]CI:[/] {_status_badge(pr.ci_status)}  [dim]|[/]  [bold white]Source:[/] {source_label}",
-        f"[bold white]Dépendances:[/] {updates_str}",
-        f"[bold white]Niveau de risque:[/] {_risk_badge(analysis.risk_level)}  [dim]|[/]  [bold white]Breaking change:[/] {breaking_label}",
+        f"[bold]PR #{pr.number}:[/] [cyan]{pr.title}[/]",
+        f"[bold]Branches:[/] {pr.head_branch} → {pr.base_branch}  [dim]|[/]  [bold]CI:[/] {_status_badge(pr.ci_status)}  [dim]|[/]  [bold]Source:[/] {source_label}",
+        f"[bold]Dépendances:[/] {updates_str}",
+        f"[bold]Niveau de risque:[/] {_risk_badge(analysis.risk_level)}  [dim]|[/]  [bold]Breaking change:[/] {breaking_label}",
         "",
         f"[bold cyan]Synthèse[/]\n{analysis.summary}",
         "",
@@ -386,7 +382,7 @@ def render_renovate_pr_analysis(pr: RenovatePRInfo, *, target_console: Console |
 
     if analysis.verdict:
         lines.append("")
-        lines.append(f"[bold white]Verdict:[/] {analysis.verdict}")
+        lines.append(f"[bold]Verdict:[/] {analysis.verdict}")
 
     out.print(
         ui_panel(
@@ -418,11 +414,11 @@ def render_audit_report(report: AuditReport, *, target_console: Console | None =
     out.print(
         ui_panel(
             (
-                f"[bold white]Repository:[/] [cyan]{report.repo_name}[/] [dim]({report.repo_path})[/]\n"
-                f"[bold white]Current branch:[/] [cyan]{gs.branch}[/]  [dim]|[/]  "
-                f"[bold white]Base branch:[/] [cyan]{gs.base_branch or 'unresolved'}[/] [dim]({gs.base_branch_resolution})[/]\n"
-                f"[bold white]Working tree:[/] {clean_label}  [dim]|[/]  [bold white]staging vs base:[/] {ahead_behind_str}\n"
-                f"[bold white]Virtualenv (.venv):[/] {venv_desc}"
+                f"[bold]Repository:[/] [cyan]{report.repo_name}[/] [dim]({report.repo_path})[/]\n"
+                f"[bold]Current branch:[/] [cyan]{gs.branch}[/]  [dim]|[/]  "
+                f"[bold]Base branch:[/] [cyan]{gs.base_branch or 'unresolved'}[/] [dim]({gs.base_branch_resolution})[/]\n"
+                f"[bold]Working tree:[/] {clean_label}  [dim]|[/]  [bold]staging vs base:[/] {ahead_behind_str}\n"
+                f"[bold]Virtualenv (.venv):[/] {venv_desc}"
             ),
             title="1 · Repository & Git State",
         )
@@ -430,8 +426,8 @@ def render_audit_report(report: AuditReport, *, target_console: Console | None =
 
     stack_table = ui_table(title="2 · Detected Technical Stack")
     stack_table.add_column("Ecosystem", style="bold cyan", no_wrap=True)
-    stack_table.add_column("Manager", style="white", no_wrap=True)
-    stack_table.add_column("Files", style="white")
+    stack_table.add_column("Manager", style="default", no_wrap=True)
+    stack_table.add_column("Files", style="default")
     stack_table.add_column("Notes / Hygiene", style="yellow")
 
     if report.stacks:
@@ -465,11 +461,11 @@ def render_audit_report(report: AuditReport, *, target_console: Console | None =
         dashboard_line = f"Issue #{db.issue_number} ({db.state}) — {db.details}"
 
     renovate_lines = [
-        f"[bold white]Configuration ({rc.path}):[/] {renovate_label}",
-        f"[bold white]Extends:[/] {', '.join(rc.extends) if rc.extends else '(none)'}",
-        f"[bold white]Local overrides:[/] {', '.join(rc.local_overrides) if rc.local_overrides else '(none)'}",
-        f"[bold white]Private registries:[/] {', '.join(rc.private_registries) if rc.private_registries else '(none)'}",
-        f"[bold white]Dependency Dashboard:[/] {dashboard_line}",
+        f"[bold]Configuration ({rc.path}):[/] {renovate_label}",
+        f"[bold]Extends:[/] {', '.join(rc.extends) if rc.extends else '(none)'}",
+        f"[bold]Local overrides:[/] {', '.join(rc.local_overrides) if rc.local_overrides else '(none)'}",
+        f"[bold]Private registries:[/] {', '.join(rc.private_registries) if rc.private_registries else '(none)'}",
+        f"[bold]Dependency Dashboard:[/] {dashboard_line}",
     ]
     if rc.issues:
         renovate_lines.append("[bold yellow]Config warnings:[/] " + " | ".join(rc.issues))
@@ -487,13 +483,13 @@ def render_audit_report(report: AuditReport, *, target_console: Console | None =
         caption="Les écarts de version PostgreSQL sont évalués sans mise à jour forcée du serveur DB.",
         show_lines=True,
     )
-    matrix_table.add_column("Component", style="bold white", no_wrap=True)
+    matrix_table.add_column("Component", style="bold", no_wrap=True)
     matrix_table.add_column("Local", justify="center")
     matrix_table.add_column("GitHub Actions", justify="center")
     matrix_table.add_column("Jenkins", justify="center")
     matrix_table.add_column("Docker", justify="center")
     matrix_table.add_column("Production", justify="center")
-    matrix_table.add_column("Alignment & Sources", style="white")
+    matrix_table.add_column("Alignment & Sources", style="default")
 
     if report.env_matrix:
         for row in report.env_matrix:
@@ -517,7 +513,7 @@ def render_audit_report(report: AuditReport, *, target_console: Console | None =
     if report.open_prs:
         pr_table = ui_table(title="5 · Open Dependency Pull Requests", show_lines=True)
         pr_table.add_column("PR", justify="center", style="bold cyan", no_wrap=True)
-        pr_table.add_column("Title", style="bold white")
+        pr_table.add_column("Title", style="bold")
         pr_table.add_column("Target", justify="center", no_wrap=True)
         pr_table.add_column("CI", justify="center", no_wrap=True)
         pr_table.add_column("Risk", justify="center", no_wrap=True)
@@ -572,9 +568,9 @@ def render_risk_assessments(
         caption="Vue synthétique des risques, versions cibles et recommandations.",
         show_lines=True,
     )
-    table.add_column("Sujet & Versions", style="bold white")
+    table.add_column("Sujet & Versions", style="bold")
     table.add_column("Risque", justify="center", no_wrap=True)
-    table.add_column("Décision & Fichiers", style="white")
+    table.add_column("Décision & Fichiers", style="default")
 
     if not assessments:
         table.add_row("(aucun)", _risk_badge(RISK_LOW), "Aucun risque identifié.")
@@ -583,7 +579,7 @@ def render_risk_assessments(
 
     for item in assessments:
         subject_cell = (
-            f"[bold white]{item.subject}[/]\n"
+            f"[bold]{item.subject}[/]\n"
             f"[dim]{item.current_version} →[/] [cyan]{item.target_version}[/]"
         )
         details_lines = [item.recommendation]
@@ -610,14 +606,14 @@ def render_migration_plan(
     if plan.files_to_review:
         file_table = ui_table(title="7 · Files to Review / Modify", show_lines=True)
         file_table.add_column("File", style="bold cyan", no_wrap=True)
-        file_table.add_column("Category", justify="center", style="white", no_wrap=True)
+        file_table.add_column("Category", justify="center", style="default", no_wrap=True)
         file_table.add_column("Reason", style="yellow")
-        file_table.add_column("Suggested Action", style="white")
+        file_table.add_column("Suggested Action", style="default")
         for target in plan.files_to_review:
             file_table.add_row(target.path, target.category, target.reason, target.suggested_change)
         out.print(file_table)
 
-    plan_lines = [f"[bold white]{plan.summary}[/]"]
+    plan_lines = [f"[bold]{plan.summary}[/]"]
     if plan.target_versions:
         plan_lines.append("")
         plan_lines.append("[bold cyan]Target Versions[/]")
@@ -676,8 +672,8 @@ def render_proposed_changes_preview(
 
     for idx, change in enumerate(changes, start=1):
         body = (
-            f"[bold white]File:[/] [cyan]{change.path}[/]  [dim]|[/]  [bold white]Action:[/] {change.action}\n"
-            f"[bold white]Reason:[/] {change.reason}\n\n"
+            f"[bold]File:[/] [cyan]{change.path}[/]  [dim]|[/]  [bold]Action:[/] {change.action}\n"
+            f"[bold]Reason:[/] {change.reason}\n\n"
             f"[dim]{change.preview_diff}[/]"
         )
         out.print(
@@ -702,7 +698,7 @@ def render_migration_application_result(
         "aborted": "danger",
     }
     tone = tone_map.get(result.status, "warning")
-    lines = [f"[bold white]Status:[/] {result.status.upper()}"]
+    lines = [f"[bold]Status:[/] {result.status.upper()}"]
     if result.applied_files:
         lines.append("[bold green]Files:[/] " + ", ".join(result.applied_files))
     if result.skipped_files:
@@ -729,7 +725,7 @@ def render_validation_report(
     tone = "danger" if report.counts_by_status.get(STATUS_FAIL) else (
         "success" if report.overall_status == STATUS_PASS else "warning"
     )
-    lines.append(f"\n  [bold white]Bilan :[/] {_status_badge(report.overall_status)}")
+    lines.append(f"\n  [bold]Bilan :[/] {_status_badge(report.overall_status)}")
     out.print(
         ui_panel(
             "\n".join(lines),
@@ -741,7 +737,7 @@ def render_validation_report(
 
     c = report.counts_by_status
     summary_lines = [
-        f"[bold white]Overall Validation Status:[/] {_status_badge(report.overall_status)}",
+        f"[bold]Overall Validation Status:[/] {_status_badge(report.overall_status)}",
         (
             f"[bold green]PASS:[/] {c.get('PASS', 0)}  |  "
             f"[bold red]FAIL:[/] {c.get('FAIL', 0)}  |  "
@@ -779,19 +775,19 @@ def render_production_environment_info(
 
     tone = "success" if (prod_info.reachable and not prod_info.issues) else ("danger" if not prod_info.reachable else "warning")
     lines = [
-        f"[bold white]Access mode:[/] {prod_info.access_mode}  [dim]|[/]  [bold white]Reachable:[/] {'YES' if prod_info.reachable else 'NO'}",
-        f"[bold white]Application path:[/] [cyan]{prod_info.app_path}[/]",
+        f"[bold]Access mode:[/] {prod_info.access_mode}  [dim]|[/]  [bold]Reachable:[/] {'YES' if prod_info.reachable else 'NO'}",
+        f"[bold]Application path:[/] [cyan]{prod_info.app_path}[/]",
     ]
     if prod_info.runtime_versions:
         runtimes = ", ".join(f"{k}: {v}" for k, v in prod_info.runtime_versions.items())
-        lines.append(f"[bold white]Detected runtimes:[/] {runtimes}")
+        lines.append(f"[bold]Detected runtimes:[/] {runtimes}")
     if prod_info.venv_path:
         venv_desc = f"symlink → {prod_info.venv_target}" if prod_info.venv_is_symlink else "directory"
         if prod_info.venv_has_pip is False:
             venv_desc += " (no pip binary)"
-        lines.append(f"[bold white]Production .venv:[/] {venv_desc}")
+        lines.append(f"[bold]Production .venv:[/] {venv_desc}")
     if prod_info.backup_venvs:
-        lines.append(f"[bold white]Backup virtualenvs:[/] {', '.join(prod_info.backup_venvs)}")
+        lines.append(f"[bold]Backup virtualenvs:[/] {', '.join(prod_info.backup_venvs)}")
     if prod_info.issues:
         lines.append("")
         lines.append("[bold yellow]Production Alerts:[/]")
@@ -812,15 +808,15 @@ def render_deployment_checklist(
         caption="No automatic deployment, DB migration, or backup deletion is ever triggered without human confirmation.",
         show_lines=True,
     )
-    table.add_column("Precondition", style="bold white")
+    table.add_column("Precondition", style="bold")
     table.add_column("Status", justify="center", no_wrap=True)
-    table.add_column("Details", style="white")
+    table.add_column("Details", style="default")
     for item in checklist.items:
         table.add_row(item.name, _status_badge(item.status), item.details)
     out.print(table)
 
     ready_label = "[bold green]READY FOR MANUAL DEPLOY[/]" if checklist.ready_to_deploy else "[bold red]BLOCKED — RESOLVE ISSUES FIRST[/]"
-    lines = [f"[bold white]Deployment Readiness:[/] {ready_label}"]
+    lines = [f"[bold]Deployment Readiness:[/] {ready_label}"]
     if checklist.blockers:
         lines.append("")
         lines.append("[bold red]Blockers:[/]")
@@ -848,11 +844,11 @@ def render_post_deploy_verification(
 ) -> None:
     out = target_console or console
     lines = [
-        f"[bold white]Repository:[/] [cyan]{report.repo_name}[/]  [dim]({report.generated_at})[/]",
-        f"[bold white]Service status:[/] {_status_badge(report.service_status)}",
-        f"[bold white]Database connectivity:[/] {_status_badge(report.database_status)}",
-        f"[bold white]Scheduled jobs (Cron / Sentinel):[/] [bold yellow]{report.scheduled_jobs_status}[/]",
-        f"[bold white]Overall Post-Deploy Status:[/] [bold cyan]{report.overall_status}[/]",
+        f"[bold]Repository:[/] [cyan]{report.repo_name}[/]  [dim]({report.generated_at})[/]",
+        f"[bold]Service status:[/] {_status_badge(report.service_status)}",
+        f"[bold]Database connectivity:[/] {_status_badge(report.database_status)}",
+        f"[bold]Scheduled jobs (Cron / Sentinel):[/] [bold yellow]{report.scheduled_jobs_status}[/]",
+        f"[bold]Overall Post-Deploy Status:[/] [bold cyan]{report.overall_status}[/]",
     ]
     if report.notes:
         lines.append("")
@@ -872,8 +868,8 @@ def render_maintenance_journal(
     out = target_console or console
     rec_key, rec_desc = get_resume_recommendation(journal)
     lines = [
-        f"[bold white]Repository:[/] [cyan]{journal.repo_name}[/]  [dim]|[/]  [bold white]Last updated:[/] {journal.updated_at}",
-        f"[bold white]Last completed stage:[/] [bold yellow]{journal.current_stage}[/]  [dim]|[/]  [bold white]Session complete:[/] {'YES' if journal.is_complete else 'NO'}",
+        f"[bold]Repository:[/] [cyan]{journal.repo_name}[/]  [dim]|[/]  [bold]Last updated:[/] {journal.updated_at}",
+        f"[bold]Last completed stage:[/] [bold yellow]{journal.current_stage}[/]  [dim]|[/]  [bold]Session complete:[/] {'YES' if journal.is_complete else 'NO'}",
     ]
     if journal.completed_steps:
         recent = journal.completed_steps[-4:]
@@ -888,7 +884,7 @@ def render_maintenance_journal(
         for item in journal.pending_actions[:5]:
             lines.append(f"- {item}")
     lines.append("")
-    lines.append(f"[bold green]Recommended next action (menu [{rec_key}]):[/] {rec_desc}")
+    lines.append(f"[bold cyan]Recommended next action (menu [{rec_key}]):[/] {rec_desc}")
 
     out.print(
         ui_panel(

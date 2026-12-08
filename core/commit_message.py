@@ -2,8 +2,6 @@ import re
 from collections import Counter
 from datetime import datetime
 
-from rich.console import Console
-
 from core.formatters import build_conventional_commit, safe_parse_json
 from core.ollama import (
     OllamaError,
@@ -14,8 +12,7 @@ from core.ollama import (
 )
 from core.prompts import COMMIT_SYSTEM, COMMIT_USER_TEMPLATE
 from utils.common import env_int, trim_text_middle
-
-console = Console()
+from utils.console import console, print_status
 
 COMMIT_HEADER_RE = re.compile(
     r"^(feat|fix|refactor|docs|test|chore|perf|ci|build|style|ui)(\([^)]+\))?(!)?: .+$",
@@ -192,10 +189,10 @@ def generate_commit_message_with_ollama(repo: str, files: list[str], diff_conten
             return built
         plain = extract_plain_commit(raw)
         if plain:
-            print("⚠️ Ollama JSON invalid, using plain-text commit from model output.")
+            print_status("Ollama JSON invalid, using plain-text commit from model output.", "warning")
             return plain
 
-        print("⚠️ Ollama output is not valid commit JSON, retrying once.")
+        print_status("Ollama output is not valid commit JSON, retrying once.", "warning")
         with console.status("[bold cyan]🤖 Retrying commit message generation...[/]", spinner="dots"):
             raw_retry = chat_json(
                 messages,
@@ -209,7 +206,7 @@ def generate_commit_message_with_ollama(repo: str, files: list[str], diff_conten
             return built_retry
         plain_retry = extract_plain_commit(raw_retry)
         if plain_retry:
-            print("⚠️ Ollama JSON invalid on retry, using plain-text commit from model output.")
+            print_status("Ollama JSON invalid on retry, using plain-text commit from model output.", "warning")
             return plain_retry
 
         plain_system = (
@@ -231,16 +228,16 @@ def generate_commit_message_with_ollama(repo: str, files: list[str], diff_conten
 
         plain_recovery = extract_plain_commit(raw_plain)
         if plain_recovery:
-            print("⚠️ Ollama JSON invalid, plain recovery mode used.")
+            print_status("Ollama JSON invalid, plain recovery mode used.", "warning")
             return plain_recovery
 
-        print("⚠️ Ollama returned unusable output, fallback used.")
+        print_status("Ollama returned unusable output, fallback used.", "warning")
         return None
     except OllamaError as error:
-        print(f"⚠️ Ollama unavailable, fallback used. Reason: {error}")
+        print_status(f"Ollama unavailable, fallback used. Reason: {error}", "warning")
         return None
     except Exception as error:
-        print(f"⚠️ Ollama output invalid, fallback used. Reason: {error}")
+        print_status(f"Ollama output invalid, fallback used. Reason: {error}", "warning")
         return None
 
 
