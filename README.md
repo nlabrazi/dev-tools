@@ -66,7 +66,7 @@ Dev Tools is a Python CLI control deck designed to automate local Git, dependenc
 - 🔎 **`[3] Review Code`** & 💬 **`[4] Comment Code`**: read-only Ollama-assisted code explanations in French and conservative, preview-confirmed source comment suggestions.
 - 📝 **`[5] Changelog`**: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) + [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html) generation from Conventional Commits with automatic security routing, deduplication, and full SemVer tag backfill when `CHANGELOG.md` is missing.
 - ⏳ **`[6] Sync`**: safe fast-forward synchronization of local base branches with `origin/HEAD` resolution and override support.
-- 📦 **`[7] Dependency Maintenance`**: single-repo or `ALL` audit with Decision Dashboard, npm Workspaces lockfile drift detection, Mend lookup warning surfacing, Renovate onboarding, Ollama-assisted PR risk analysis, stack-aware validations, and production rollback checklist.
+- 📦 **`[7] Dependency Maintenance`**: single-repo or `ALL` audit with Decision Dashboard, Renovate `Auto`/`Manuel` badges, Jenkins & GHA CI status, fleet major updates view, compact JSON snapshot export (`--export-majors`), npm Workspaces lockfile drift detection, Renovate lookup warnings, Ollama-assisted PR risk analysis, stack-aware validations, and production rollback checklist.
 - 📊 **`[8] Code Coverage`**: multi-repo coverage audit (JS/TS, Python, Ruby), test runner & provider discovery, single-repo or `ALL` coverage execution, and automated `.gitignore` hardening for coverage artefacts.
 - 📄 **`[9] Governance & Templates`**: cross-repo audit of `README.md`, `CHANGELOG.md`, `LICENSE`, and `package.json` `"license"` consistency, plus interactive scaffolding from canonical `dev-platform/templates/` (`DEVTOOLS_TEMPLATES_DIR`).
 - 🔒 **Security guardrails** preventing unintended transmission of Git diffs or files to remote Ollama hosts without explicit opt-in.
@@ -195,6 +195,8 @@ Both **`[3] Review Code`** and **`[4] Comment Code`** ask you to pick a reposito
 
 Sends the selected context to Ollama and generates a French explanation covering purpose, technical context, important files, behavior, points to check, and risks. Strictly read-only.
 
+The **Review Result** panel has a green border. When the review identifies points to check or risks, they appear in separate panels with yellow and red borders respectively.
+
 #### Comment Code
 
 Proposes a concise set of high-value source comments (target file, unique anchor, placement, comment text, rationale), displays a full preview, and asks for confirmation (`Apply these comments to source files? (y/N)`) before writing. Application skips missing/ambiguous anchors, deduplicates existing comments, and blocks sensitive files, lockfiles, binaries, and paths outside the repository.
@@ -212,7 +214,7 @@ Selecting **`[5] Changelog`** scans configured repositories and maintains [`CHAN
 <a id="dependency-maintenance"></a>
 ### 🛡️ Dependency Maintenance
 
-Selecting **`[7] Dependency Maintenance`** (single repository or `ALL`) renders a **Decision Dashboard** showing project state, runtime alignment, workspace lockfile drift, Mend lookup warnings, and open Renovate PRs with visual risk badges (`🟢 AUCUN RISQUE`, `🟡 À VÉRIFIER`, `🔴 BREAKING CHANGE / BLOQUÉ`), followed by 4 guided workflows:
+Selecting **`[7] Dependency Maintenance`** (single repository or `ALL`) renders a **Decision Dashboard** showing project state, Renovate mode (`⚡ Auto` / `🖐 Manuel`), runtime alignment, workspace lockfile drift, Renovate lookup warnings, real CI status (Jenkins commit status + GitHub Actions), and open Renovate PRs with visual risk badges (`🟢 AUCUN RISQUE`, `🟡 À VÉRIFIER`, `🔴 BREAKING CHANGE / BLOQUÉ`). In **`ALL`** mode (or non-interactively via `python3 run.py --prod --export-majors`), non-Renovate repositories are skipped cleanly, a deduplicated fleet major-updates table is rendered, and a compact JSON snapshot (0 LLM tokens) is exported to `dev-skills/.local/pending-majors.json` (overridable via `--output` or `DEVTOOLS_MAJORS_EXPORT_PATH`). Single-repo mode exposes 4 guided workflows:
 
 1. **`[1] 🚀 Déployer / Aligner Renovate`**: switches to `staging` (after confirmation), generates or updates `renovate.json` extending `github>nlabrazi/dev-platform//configs/renovate/base`, aligns CI/Docker runtimes, auto-formats edited JSON with Biome when configured, adapts `deploy.sh` for `uv pip install` when needed, and chains **Auto-Commit** + **Promotion `staging → master/main`**.
 2. **`[2] ⚡ Traiter les PRs Renovate (Bump guidé)`**: displays French Ollama-assisted risk analysis per open PR, blocks merges when `CI == FAIL`, pulls `staging`, runs stack-aware local check/test validations separating `PASS`, `FAIL`, `SKIPPED`, `PENDING`, and `UNKNOWN`, and offers `staging → base` promotion.

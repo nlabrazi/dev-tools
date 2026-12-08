@@ -33,6 +33,14 @@ DRIFT_ACCEPTED = "ACCEPTED DIFFERENCE"
 DRIFT_INFO_UNAVAILABLE = "INFORMATION UNAVAILABLE"
 
 DEV_PLATFORM_PRESET = "github>nlabrazi/dev-platform//configs/renovate/base"
+DEV_PLATFORM_AUTOMERGE_PRESETS = (
+    "github>nlabrazi/dev-platform//configs/renovate/automerge",
+    "github>nlabrazi/dev-platform//configs/renovate/automerge-python",
+)
+RENOVATE_MODE_AUTO = "auto"
+RENOVATE_MODE_MANUAL = "manual"
+RENOVATE_MODE_LOCAL = "local"
+RENOVATE_MODE_ABSENT = "absent"
 
 
 @dataclass(frozen=True)
@@ -101,6 +109,7 @@ class RenovateConfigInfo:
     private_registries: list[str] = field(default_factory=list)
     local_overrides: list[str] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
+    mode: str = RENOVATE_MODE_ABSENT
 
 
 @dataclass(frozen=True)
@@ -110,6 +119,10 @@ class RenovateUpdateItem:
     from_version: str
     to_version: str
     raw_change: str = ""
+    manager: str = ""
+    file: str = ""
+    replacement: str = ""
+    branch: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,11 +163,15 @@ class DependencyDashboardInfo:
     status: str = STATUS_UNKNOWN
     issue_number: int | None = None
     state: str = STATUS_UNKNOWN
+    updated_at: str = ""
     no_open_or_pending: bool = False
     open_items: list[str] = field(default_factory=list)
     pending_or_rate_limited_items: list[str] = field(default_factory=list)
+    pending_approval_items: list[str] = field(default_factory=list)
+    pending_status_check_items: list[str] = field(default_factory=list)
     detected_managers: list[str] = field(default_factory=list)
     lookup_warnings: list[str] = field(default_factory=list)
+    deprecations: list[dict[str, Any]] = field(default_factory=list)
     detected_updates: list[RenovateUpdateItem] = field(default_factory=list)
     details: str = ""
 

@@ -5,7 +5,12 @@ from pathlib import Path
 
 from core.config import DEFAULT_HEAD_BRANCH, DEFAULT_REMOTE, resolve_repo_base_branch
 from core.maintenance.models import (
+    DEV_PLATFORM_AUTOMERGE_PRESETS,
     DEV_PLATFORM_PRESET,
+    RENOVATE_MODE_ABSENT,
+    RENOVATE_MODE_AUTO,
+    RENOVATE_MODE_LOCAL,
+    RENOVATE_MODE_MANUAL,
     GitStateInfo,
     RenovateConfigInfo,
     StackComponent,
@@ -482,6 +487,11 @@ def detect_project_stacks(
     return stacks, deployment_files, reservations
 
 
+def has_renovate_config(repo_path: str) -> bool:
+    repo_root = Path(repo_path)
+    return any((repo_root / candidate).is_file() for candidate in RENOVATE_CONFIG_CANDIDATES)
+
+
 def inspect_renovate_config(repo_path: str) -> RenovateConfigInfo:
     repo_root = Path(repo_path)
     config_file: Path | None = None
@@ -547,6 +557,7 @@ def inspect_renovate_config(repo_path: str) -> RenovateConfigInfo:
     extends_list = [str(item) for item in raw_extends] if isinstance(raw_extends, list) else []
     is_dev_platform_repo = (repo_root / "configs" / "renovate" / "base.json").is_file()
     extends_dev_platform = DEV_PLATFORM_PRESET in extends_list or is_dev_platform_repo
+    extends_automerge_preset = any(preset in extends_list for preset in DEV_PLATFORM_AUTOMERGE_PRESETS)
 
     base_branches = (
         [str(b) for b in data.get("baseBranchPatterns")]
@@ -555,6 +566,13 @@ def inspect_renovate_config(repo_path: str) -> RenovateConfigInfo:
     )
     pr_limit = data.get("prConcurrentLimit") if isinstance(data.get("prConcurrentLimit"), int) else None
     automerge = data.get("automerge") if isinstance(data.get("automerge"), bool) else None
+
+    if extends_automerge_preset or automerge is True:
+        renovate_mode = RENOVATE_MODE_AUTO
+    elif extends_dev_platform:
+        renovate_mode = RENOVATE_MODE_MANUAL
+    else:
+        renovate_mode = RENOVATE_MODE_LOCAL
 
     if isinstance(data.get("npmrc"), str) and data["npmrc"].strip():
         npmrc_inline = f"{rel_config}#npmrc: {data['npmrc'].strip()}"
@@ -572,8 +590,8 @@ def inspect_renovate_config(repo_path: str) -> RenovateConfigInfo:
         issues.append(
             f"{rel_config} does not extend central preset '{DEV_PLATFORM_PRESET}'."
         )
-    if automerge is True:
-        issues.append("automerge is enabled in renovate.json (human validation required by policy).")
+    if automerge is True and not extends_automerge_preset:
+        issues.append("automerge is enabled directly in renovate.json instead of via the dev-platform automerge preset.")
 
     return RenovateConfigInfo(
         exists=True,
@@ -588,4 +606,5 @@ def inspect_renovate_config(repo_path: str) -> RenovateConfigInfo:
         private_registries=private_registries,
         local_overrides=local_overrides,
         issues=issues,
+        mode=renovate_mode,
     )

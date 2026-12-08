@@ -481,47 +481,147 @@ class MaintenanceRepoMenuLoopTests(unittest.TestCase):
         )
 
     def test_run_dependency_maintenance_for_all_repos_scans_without_ollama_and_renders_summary(self) -> None:
+        import json
         from dataclasses import replace
-
-        buffer = io.StringIO()
-        out = Console(file=buffer, force_terminal=False, color_system=None, width=140)
-
-        report_ok = replace(_make_report(), repo_name="alpha", overall_status="UP TO DATE")
-        report_urgent = replace(
-            _make_report(),
-            repo_name="beta",
-            overall_status="ACTION REQUIRED (DRIFT OR HIGH-RISK PR)",
-            env_matrix=[
-                EnvironmentMatrixRow(component="Node.js", drift_status=DRIFT_PROBLEMATIC, drift_details="24 vs 26")
-            ],
+        from core.maintenance.models import (
+            RENOVATE_MODE_AUTO,
+            RENOVATE_MODE_MANUAL,
+            STATUS_PASS,
+            RenovateUpdateItem,
         )
 
-        seen_ollama_flags: list[bool] = []
+        buffer = io.StringIO()
+        out = Console(file=buffer, force_terminal=False, color_system=None, width=160)
 
-        def fake_audit(repo_path, repo_name, *, include_ollama_analysis, prefix="", target_console=None):
-            seen_ollama_flags.append(include_ollama_analysis)
-            if repo_name == "broken":
-                raise RuntimeError("git boom")
-            return report_ok if repo_name == "alpha" else report_urgent
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            alpha_dir = root / "alpha"
+            beta_dir = root / "beta"
+            broken_dir = root / "broken"
+            ignored_dir = root / "ignored-no-renovate"
+            for d in (alpha_dir, beta_dir, broken_dir, ignored_dir):
+                d.mkdir()
+            for d in (alpha_dir, beta_dir, broken_dir):
+                (d / "renovate.json").write_text('{"extends": []}', encoding="utf-8")
 
-        with patch("core.maintenance.workflow._audit_with_progress", side_effect=fake_audit), patch(
-            "core.maintenance.workflow.render_project_dashboard"
-        ) as render_dash:
-            reports = run_dependency_maintenance_for_all_repos(
-                [("alpha", "/tmp/alpha"), ("broken", "/tmp/broken"), ("beta", "/tmp/beta")],
-                target_console=out,
+            report_ok = replace(
+                _make_report(),
+                repo_name="alpha",
+                repo_path=str(alpha_dir),
+                renovate_config=RenovateConfigInfo(
+                    exists=True,
+                    valid_json=True,
+                    extends_dev_platform=True,
+                    mode=RENOVATE_MODE_AUTO,
+                ),
+                ci_summary=CIStatusSummary(jenkins_file="Jenkinsfile", jenkins_status=STATUS_PASS),
+                overall_status="UP TO DATE",
+            )
+            report_urgent = replace(
+                _make_report(),
+                repo_name="beta",
+                repo_path=str(beta_dir),
+                renovate_config=RenovateConfigInfo(
+                    exists=True,
+                    valid_json=True,
+                    extends_dev_platform=True,
+                    mode=RENOVATE_MODE_MANUAL,
+                ),
+                dashboard=DependencyDashboardInfo(
+                    issue_number=10,
+                    state="OPEN",
+                    updated_at="2026-12-07T18:00:00Z",
+                    pending_approval_items=["chore(deps): update dependency zod to v4"],
+                    pending_or_rate_limited_items=["chore(deps): update dependency zod to v4"],
+                    detected_updates=[
+                        RenovateUpdateItem(
+                            package="zod",
+                            update_type="major",
+                            from_version="3.25.76",
+                            to_version="4.6.7",
+                            raw_change="3.25.76 -> 4.6.7",
+                            manager="npm",
+                            file="package.json",
+                            branch="renovate/zod-4.x",
+                        )
+                    ],
+                ),
+                ci_summary=CIStatusSummary(jenkins_file="Jenkinsfile", jenkins_status=STATUS_PASS),
+                overall_status="ACTION REQUIRED (DRIFT OR HIGH-RISK PR)",
+                env_matrix=[
+                    EnvironmentMatrixRow(component="Node.js", drift_status=DRIFT_PROBLEMATIC, drift_details="24 vs 26")
+                ],
             )
 
-        self.assertEqual([r.repo_name for r in reports], ["alpha", "beta"])
-        self.assertEqual(seen_ollama_flags, [False, False, False])
-        # Anti-spam: ALL mode renders only the compact summary table, never N full per-repo dashboards
-        render_dash.assert_not_called()
-        output = buffer.getvalue()
-        self.assertIn("Bilan Global · Dependency Maintenance (3 dépôts)", output)
-        self.assertIn("Synthèse Globale Dépendances", output)
-        self.assertIn("ERREUR SCAN", output)
-        self.assertIn("ACTION REQUISE", output)
-        self.assertIn("À JOUR", output)
+            seen_ollama_flags: list[bool] = []
+            progress_calls: list[tuple[int, str]] = []
+
+            def fake_audit(repo_path, repo_name, *, include_ollama_analysis, progress_callback=None):
+                seen_ollama_flags.append(include_ollama_analysis)
+                if progress_callback is not None:
+                    progress_callback(1, f"[{repo_name}] 1/5 Git...")
+                    progress_callback(5, f"[{repo_name}] 5/5 CI...")
+                    progress_calls.append((1, repo_name))
+                if repo_name == "broken":
+                    raise RuntimeError("git boom")
+                return report_ok if repo_name == "alpha" else report_urgent
+
+            export_file = root / "pending-majors.json"
+            with patch("core.maintenance.workflow.audit_repository", side_effect=fake_audit), patch(
+                "core.maintenance.workflow.render_project_dashboard"
+            ) as render_dash:
+                reports = run_dependency_maintenance_for_all_repos(
+                    [
+                        ("alpha", str(alpha_dir)),
+                        ("ignored-no-renovate", str(ignored_dir)),
+                        ("broken", str(broken_dir)),
+                        ("beta", str(beta_dir)),
+                    ],
+                    export_majors=True,
+                    export_path=export_file,
+                    target_console=out,
+                )
+
+            self.assertEqual([r.repo_name for r in reports], ["alpha", "beta"])
+            self.assertEqual(seen_ollama_flags, [False, False, False])
+            self.assertEqual(len(progress_calls), 3)
+            # Anti-spam: ALL mode renders only the compact summary table, never N full per-repo dashboards
+            render_dash.assert_not_called()
+            output = buffer.getvalue()
+            flat_output = " ".join(output.split())
+            self.assertIn("Bilan Global · Dependency Maintenance (3 dépôts Renovate)", flat_output)
+            self.assertIn("Hors Renovate ignorés (1) : ignored-no-renovate", flat_output)
+            self.assertIn("⚡ Auto", flat_output)
+            self.assertIn("🖐 Manuel", flat_output)
+            self.assertIn("Synthèse Globale Dépendances", flat_output)
+            self.assertIn("Mises à jour majeures · Vue Flotte (1 paquet · 1 occurrence)", flat_output)
+            self.assertIn("zod", flat_output)
+            self.assertIn("ERREUR SCAN", flat_output)
+            self.assertIn("ACTION REQUISE", flat_output)
+            self.assertIn("À JOUR", flat_output)
+
+            self.assertTrue(export_file.is_file())
+            payload = json.loads(export_file.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema_version"], 1)
+            self.assertEqual(payload["summary"]["repos_scanned"], 2)
+            self.assertEqual(payload["summary"]["repos_skipped_non_renovate"], 1)
+            self.assertEqual(payload["summary"]["unique_major_packages"], 1)
+            self.assertEqual(payload["skipped_non_renovate"], ["ignored-no-renovate"])
+            self.assertEqual(payload["packages"][0]["package"], "zod")
+            self.assertEqual(payload["packages"][0]["occurrences"][0]["branch"], "renovate/zod-4.x")
+
+    def test_run_dependency_maintenance_for_all_repos_handles_only_non_renovate_repos(self) -> None:
+        buffer = io.StringIO()
+        out = Console(file=buffer, force_terminal=False, color_system=None, width=120)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_dir = Path(tmpdir) / "plain-repo"
+            repo_dir.mkdir()
+            reports = run_dependency_maintenance_for_all_repos(
+                [("plain-repo", str(repo_dir))],
+                target_console=out,
+            )
+        self.assertEqual(reports, [])
+        self.assertIn("Aucun dépôt configuré avec Renovate", buffer.getvalue())
 
     def test_run_dependency_maintenance_for_all_repos_handles_empty_list(self) -> None:
         buffer = io.StringIO()

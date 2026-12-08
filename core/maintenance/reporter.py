@@ -7,6 +7,8 @@ from core.maintenance.models import (
     DRIFT_ACCEPTED,
     DRIFT_ALIGNED,
     DRIFT_PROBLEMATIC,
+    RENOVATE_MODE_AUTO,
+    RENOVATE_MODE_MANUAL,
     RISK_BLOCKED,
     RISK_BREAKING,
     RISK_LOW,
@@ -22,12 +24,18 @@ from core.maintenance.models import (
     PostDeployVerificationReport,
     ProductionEnvironmentInfo,
     ProposedFileChange,
+    RenovateConfigInfo,
     RenovatePRInfo,
     UpdateRiskAssessment,
     ValidationReport,
 )
 from core.maintenance.analyzer import parse_dashboard_pending_update
 from core.maintenance.journal import get_resume_recommendation
+from core.maintenance.majors import (
+    collect_repo_major_updates,
+    combine_ci_status,
+    summarize_fleet_majors,
+)
 from utils.common import is_dry_run
 from utils.console import ui_banner, ui_panel, ui_step_line, ui_table
 
@@ -42,10 +50,24 @@ def _status_badge(status: str) -> str:
         STATUS_FAIL: "bold red",
         STATUS_PENDING: "bold yellow",
         "SKIPPED": "bold yellow",
+        "N/A": "dim",
         "UNKNOWN": "dim",
     }
     style = styles.get(upper, "white")
     return f"[{style}]{upper}[/]"
+
+
+def _renovate_mode_badge(rc: RenovateConfigInfo, *, with_prefix: bool = False) -> str:
+    prefix = "Renovate " if with_prefix else ""
+    if not rc.exists:
+        return f"[bold red]{prefix}❌ Absent[/]"
+    if not rc.valid_json:
+        return f"[bold red]{prefix}❌ JSON invalide[/]"
+    if rc.mode == RENOVATE_MODE_AUTO:
+        return f"[bright_green]{prefix}⚡ Auto[/]"
+    if rc.mode == RENOVATE_MODE_MANUAL or rc.extends_dev_platform:
+        return f"[cyan]{prefix}🖐 Manuel[/]"
+    return f"[yellow]{prefix}🟡 Local[/]"
 
 
 def _risk_badge(risk: str) -> str:
@@ -95,18 +117,14 @@ def render_project_dashboard(report: AuditReport, *, target_console: Console | N
         if gs.is_clean
         else f"[bright_yellow]modifié ({gs.staged_count + gs.unstaged_count}m/{gs.untracked_count}u)[/]"
     )
-    if not rc.exists:
-        renovate_chip = "[bold red]Renovate ❌ absent[/]"
-    elif not rc.valid_json:
-        renovate_chip = "[bold red]Renovate ❌ JSON invalide[/]"
-    elif rc.extends_dev_platform:
-        renovate_chip = "[bright_green]Renovate ✅ Preset[/]"
-    else:
-        renovate_chip = "[bright_yellow]Renovate 🟡 local[/]"
+    renovate_chip = _renovate_mode_badge(rc, with_prefix=True)
 
-    ci_chip = f"GHA {_status_badge(report.ci_summary.github_actions_status)}"
+    ci_parts: list[str] = []
     if report.ci_summary.jenkins_file:
-        ci_chip += f" · Jenkins {_status_badge(report.ci_summary.jenkins_status)}"
+        ci_parts.append(f"Jenkins {_status_badge(report.ci_summary.jenkins_status)}")
+    if report.ci_summary.github_actions_workflows or not ci_parts:
+        ci_parts.append(f"GHA {_status_badge(report.ci_summary.github_actions_status)}")
+    ci_chip = " · ".join(ci_parts)
 
     mode_label = "DRY RUN" if is_dry_run() else "PROD"
     banner_tone = "danger" if (
@@ -184,10 +202,10 @@ def render_project_dashboard(report: AuditReport, *, target_console: Console | N
                 ver_label = f"{from_ver} → {to_ver}" if from_ver != "UNKNOWN" else f"→ {to_ver}"
                 body_lines.append(f"    • [default]{pkg}[/] [dim]({ver_label}, {upd_type})[/]")
 
-    # 3. Mend lookup warnings (if any)
+    # 3. Renovate lookup warnings (if any)
     if db.lookup_warnings:
         body_lines.append(
-            f"  [bold red]Mend ⚠️[/]      Lookup échoué : [default]{', '.join(db.lookup_warnings[:4])}[/]"
+            f"  [bold red]Renovate ⚠️[/]  Lookup échoué : [default]{', '.join(db.lookup_warnings[:4])}[/]"
         )
 
     # 4. Crisp action hint(s) — zero duplication
@@ -232,28 +250,100 @@ def _overall_status_badge(status: str) -> str:
     return badges.get(status, f"[default]{status}[/]")
 
 
+def _format_fleet_versions(pkg_entry: dict[str, object]) -> str:
+    from_vers = [str(v) for v in (pkg_entry.get("from_versions") or [])]
+    to_vers = [str(v) for v in (pkg_entry.get("to_versions") or [])]
+    target = str(pkg_entry.get("target_version") or (to_vers[-1] if to_vers else "?"))
+
+    if not from_vers:
+        from_label = "?"
+    elif len(from_vers) <= 2:
+        from_label = " / ".join(from_vers)
+    else:
+        from_label = f"{from_vers[0]} .. {from_vers[-1]}"
+    return f"[dim]{from_label} →[/] [bold magenta]{target}[/]"
+
+
+def render_fleet_majors_table(
+    reports: list[AuditReport],
+    *,
+    target_console: Console | None = None,
+) -> list[dict[str, object]]:
+    out = target_console or console
+    fleet_majors = summarize_fleet_majors(reports)
+    if not fleet_majors:
+        out.print(
+            ui_panel(
+                "Aucune mise à jour majeure en attente sur la flotte Renovate.",
+                title="Mises à jour majeures · Vue Flotte",
+                tone="success",
+                compact=True,
+            )
+        )
+        return []
+
+    total_occurrences = sum(len(item["occurrences"]) for item in fleet_majors)
+    pkg_word = "paquet" if len(fleet_majors) == 1 else "paquets"
+    occ_word = "occurrence" if total_occurrences == 1 else "occurrences"
+    table = ui_table(
+        title=f"Mises à jour majeures · Vue Flotte ({len(fleet_majors)} {pkg_word} · {total_occurrences} {occ_word})",
+        caption="Dédupliqué par paquet et écosystème (trié par nombre de dépôts impactés).",
+        show_lines=False,
+    )
+    table.add_column("Paquet", style="bold")
+    table.add_column("Écosystème", style="cyan", no_wrap=True)
+    table.add_column("Versions", no_wrap=True)
+    table.add_column("Dépôts")
+
+    for entry in fleet_majors:
+        pkg_label = str(entry["package"])
+        replacement = str(entry.get("replacement") or "")
+        if replacement:
+            pkg_label += f" [cyan](→ {replacement})[/]"
+        repos = [str(r) for r in entry["repos"]]
+        repos_label = f"[bold]{len(repos)}[/] · {', '.join(repos)}"
+        table.add_row(
+            pkg_label,
+            str(entry["ecosystem"]),
+            _format_fleet_versions(entry),
+            repos_label,
+        )
+
+    out.print()
+    out.print(table)
+    return fleet_majors
+
+
 def render_all_repos_maintenance_summary(
     reports: list[AuditReport],
     *,
     failed_repos: list[tuple[str, str]] | None = None,
+    skipped_non_renovate: list[str] | None = None,
+    export_result: tuple[str, Path] | None = None,
     target_console: Console | None = None,
 ) -> None:
     out = target_console or console
     failures = failed_repos or []
+    skipped = sorted(skipped_non_renovate or [], key=str.casefold)
 
     sorted_reports = sorted(
         reports,
         key=lambda r: (_OVERALL_STATUS_PRIORITY.get(r.overall_status, 99), r.repo_name.casefold()),
     )
 
+    caption_parts = ["Trié par priorité (urgences et mises à jour en tête)."]
+    if skipped:
+        caption_parts.append(f"Hors Renovate ignorés ({len(skipped)}) : {', '.join(skipped)}.")
+
     table = ui_table(
-        title=f"Bilan Global · Dependency Maintenance ({len(reports) + len(failures)} dépôts)",
-        caption="Trié par priorité (urgences et mises à jour en tête).",
+        title=f"Bilan Global · Dependency Maintenance ({len(reports) + len(failures)} dépôts Renovate)",
+        caption=" ".join(caption_parts),
         show_lines=True,
     )
     table.add_column("Dépôt", style="bold", no_wrap=True)
     table.add_column("Renovate", no_wrap=True)
     table.add_column("Runtimes")
+    table.add_column("Majeures", justify="center", no_wrap=True)
     table.add_column("PRs / Pending", justify="center", no_wrap=True)
     table.add_column("CI", justify="center", no_wrap=True)
     table.add_column("Statut", no_wrap=True)
@@ -265,20 +355,15 @@ def render_all_repos_maintenance_summary(
             f"[red]{error_msg}[/]",
             "[dim]-[/]",
             "[dim]-[/]",
+            "[dim]-[/]",
             "[bold red]✖ ERREUR SCAN[/]",
         )
 
     counts = {"urgent": len(failures), "updates": 0, "check": 0, "ok": 0}
+    total_majors = 0
     for report in sorted_reports:
         rc = report.renovate_config
-        if not rc.exists:
-            renovate_cell = "[bold red]❌ Absent[/]"
-        elif not rc.valid_json:
-            renovate_cell = "[bold red]❌ JSON invalide[/]"
-        elif rc.extends_dev_platform:
-            renovate_cell = "[green]✅ Preset[/]"
-        else:
-            renovate_cell = "[yellow]🟡 Local[/]"
+        renovate_cell = _renovate_mode_badge(rc)
 
         drifted = [row.component for row in report.env_matrix if row.drift_status == DRIFT_PROBLEMATIC]
         if drifted:
@@ -290,16 +375,23 @@ def render_all_repos_maintenance_summary(
         else:
             runtime_cell = "[dim]-[/]"
 
+        repo_majors = collect_repo_major_updates(report)
+        total_majors += len(repo_majors)
+        majors_cell = f"[bold magenta]{len(repo_majors)} maj[/]" if repo_majors else "[green]0[/]"
+
         open_count = len(report.open_prs)
         pending_count = len(report.dashboard.pending_or_rate_limited_items)
+        checks_count = len(report.dashboard.pending_status_check_items)
         parts: list[str] = []
         if open_count:
             parts.append(f"[bold cyan]{open_count} PR[/]")
         if pending_count:
-            parts.append(f"[yellow]{pending_count} pending[/]")
+            parts.append(f"[yellow]{pending_count} appr[/]")
+        if checks_count:
+            parts.append(f"[dim]{checks_count} auto[/]")
         updates_cell = " · ".join(parts) if parts else "[green]0[/]"
 
-        ci_cell = _status_badge(report.ci_summary.github_actions_status)
+        ci_cell = _status_badge(combine_ci_status(report))
         status_cell = _overall_status_badge(report.overall_status)
 
         if report.overall_status in {"ACTION REQUIRED (DRIFT OR HIGH-RISK PR)", "RENOVATE NOT CONFIGURED"}:
@@ -315,6 +407,7 @@ def render_all_repos_maintenance_summary(
             report.repo_name,
             renovate_cell,
             runtime_cell,
+            majors_cell,
             updates_cell,
             ci_cell,
             status_cell,
@@ -323,14 +416,27 @@ def render_all_repos_maintenance_summary(
     out.print()
     out.print(table)
 
-    summary_line = (
-        f"[bold red]🔴 {counts['urgent']} urgent(s)[/]   "
-        f"[bold yellow]🟠 {counts['updates']} à mettre à jour[/]   "
-        f"[yellow]🟡 {counts['check']} à vérifier[/]   "
-        f"[bold green]✅ {counts['ok']} à jour[/]"
-    )
+    summary_lines = [
+        (
+            f"[bold red]🔴 {counts['urgent']} urgent(s)[/]   "
+            f"[bold yellow]🟠 {counts['updates']} à mettre à jour[/]   "
+            f"[yellow]🟡 {counts['check']} à vérifier[/]   "
+            f"[bold green]✅ {counts['ok']} à jour[/]   "
+            f"[bold magenta]📦 {total_majors} majeure(s)[/]"
+        )
+    ]
+    if export_result is not None:
+        exp_status, exp_path = export_result
+        if exp_status == "saved":
+            summary_lines.append(f"[green]Snapshot JSON exporté[/] : [cyan]{exp_path}[/]")
+        else:
+            summary_lines.append(f"[dim]Dry-run : snapshot JSON simulé → {exp_path}[/]")
+
     tone = "danger" if counts["urgent"] else ("warning" if (counts["updates"] or counts["check"]) else "success")
-    out.print(ui_panel(summary_line, title="Synthèse Globale Dépendances", tone=tone, compact=True))
+    out.print(ui_panel("\n".join(summary_lines), title="Synthèse Globale Dépendances", tone=tone, compact=True))
+
+    if reports:
+        render_fleet_majors_table(reports, target_console=out)
 
 
 def render_renovate_pr_analysis(pr: RenovatePRInfo, *, target_console: Console | None = None) -> None:

@@ -54,6 +54,8 @@ class RunConfigTests(unittest.TestCase):
         self.assertIn("run.py auto-loads a local .env file", help_text)
         self.assertIn("--dry-run", help_text)
         self.assertIn("--prod", help_text)
+        self.assertIn("--export-majors", help_text)
+        self.assertIn("DEVTOOLS_MAJORS_EXPORT_PATH", help_text)
 
     def test_render_main_menu_includes_review_and_comment_without_status_noise(self) -> None:
         buffer = io.StringIO()
@@ -655,6 +657,24 @@ class RunConfigTests(unittest.TestCase):
 
         render_main_menu.assert_called_once()
         run_selected_action.assert_called_once()
+
+    def test_main_export_majors_flag_runs_non_interactively_and_exits(self) -> None:
+        fake_repos = [("argandici", "/tmp/argandici")]
+        with patch("run.load_env_file"), patch(
+            "core.repositories.collect_repositories", return_value=fake_repos
+        ), patch("core.maintenance.run_dependency_maintenance_for_all_repos") as run_all, patch(
+            "run.render_main_menu"
+        ) as render_menu:
+            run.main(["--dry-run", "--export-majors", "--output", "/tmp/custom-majors.json"])
+
+        render_menu.assert_not_called()
+        run_all.assert_called_once_with(
+            fake_repos,
+            include_ollama_analysis=False,
+            export_majors=True,
+            export_path="/tmp/custom-majors.json",
+            target_console=run.console,
+        )
 
 
 if __name__ == "__main__":
