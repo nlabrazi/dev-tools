@@ -33,6 +33,9 @@ _SAFE_PREFIXES: list[list[str]] = [
     ["git", "tag"],
     ["gh", "pr", "list"],
     ["gh", "pr", "view"],
+    ["gh", "issue", "list"],
+    ["gh", "run", "list"],
+    ["gh", "api", "--method", "GET"],
 ]
 
 # Commands that mutate state (must be blocked in dry-run)
@@ -108,7 +111,13 @@ def _is_prefix(command: list[str], prefix: list[str]) -> bool:
 
 
 def _is_safe_readonly(command: list[str]) -> bool:
-    return any(_is_prefix(command, p) for p in _SAFE_PREFIXES)
+    if not any(_is_prefix(command, p) for p in _SAFE_PREFIXES):
+        return False
+    if _is_prefix(command, ["gh", "api"]):
+        mutating_flags = {"-f", "-F", "--field", "--raw-field", "--input", "-X"}
+        if any(arg in mutating_flags or arg.startswith(("--field=", "--raw-field=", "--input=")) for arg in command[2:]):
+            return False
+    return True
 
 
 def _is_blocked(command: list[str]) -> bool:

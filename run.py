@@ -83,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     help_epilog = f"""Examples:
   py run.py --prod
   py run.py --dry-run
+  py run.py --prod --export-majors
+  py run.py --dry-run --export-majors
   py run.py --help
 
 Main environment variables:
@@ -91,6 +93,7 @@ Main environment variables:
   DEVTOOLS_HEAD_BRANCH          Integration branch. Current default: {DEFAULT_HEAD_BRANCH}
   DEVTOOLS_BASE_BRANCH          Force a base branch instead of resolving origin/HEAD
   DEVTOOLS_TEMPLATES_DIR        Canonical templates directory. Current value: {DEFAULT_TEMPLATES_DIR}
+  DEVTOOLS_MAJORS_EXPORT_PATH   Override JSON snapshot path for pending major updates
   DEVTOOLS_GIT_TIMEOUT          Git command timeout in seconds. Default: {DEFAULT_GIT_TIMEOUT}
   DEVTOOLS_NO_CLEAR             Set to 1 to keep a continuous transcript
   DEVTOOLS_NO_ANIMATION         Set to 1 for instant text
@@ -126,6 +129,17 @@ Notes:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--dry-run", action="store_true", help="Simulate actions without mutating repositories")
     group.add_argument("--prod", action="store_true", help="Execute real actions")
+
+    parser.add_argument(
+        "--export-majors",
+        action="store_true",
+        help="Non-interactive fleet Renovate scan (0 LLM) and export pending-majors.json",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional output path for --export-majors (defaults to dev-skills/.local/pending-majors.json)",
+    )
 
     return parser
 
@@ -748,6 +762,20 @@ def main(argv: list[str] | None = None) -> None:
         set_dry_run(True)
     elif args.prod:
         set_dry_run(False)
+
+    if args.export_majors:
+        from core.maintenance import run_dependency_maintenance_for_all_repos
+        from core.repositories import collect_repositories
+
+        repositories = collect_repositories(ROOT_DIRS)
+        run_dependency_maintenance_for_all_repos(
+            repositories,
+            include_ollama_analysis=False,
+            export_majors=True,
+            export_path=args.output,
+            target_console=console,
+        )
+        return
 
     mode_label = "DRY RUN" if args.dry_run else "PRODUCTION"
     base_branch_strategy = describe_base_branch_strategy(DEFAULT_REMOTE)

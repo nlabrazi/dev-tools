@@ -6,6 +6,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from core.config import DEFAULT_HEAD_BRANCH
 from core.formatters import safe_parse_json
 from core.maintenance.detector import _rel_path, inspect_renovate_config
 from core.maintenance.models import (
@@ -36,6 +37,7 @@ from core.ollama import (
 )
 from core.prompts import RENOVATE_PR_REVIEW_SYSTEM, RENOVATE_PR_REVIEW_USER_TEMPLATE
 from utils.common import describe_command_failure, env_int, run_command, trim_text_middle
+from utils.git import git_output
 
 console = Console()
 
@@ -47,12 +49,240 @@ BREAKING_HEADING_RE = re.compile(
 )
 NOTABLE_HEADING_RE = re.compile(r"#+\s*.*notable\s+changes", re.IGNORECASE)
 SEMVER_PARTS_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+PRERELEASE_RE = re.compile(
+    r"-(?:alpha|beta|rc|next|dev|canary|preview|pre|nightly|snapshot)(?:[.\-_0-9]*)$",
+    re.IGNORECASE,
+)
+DETAILS_SUMMARY_RE = re.compile(r"<summary>\s*(.+?)\s*\(\d+\)\s*</summary>", re.IGNORECASE)
 DASHBOARD_MANAGER_RE = re.compile(r"<summary>([A-Za-z0-9_\-]+)\s*\(\d+\)</summary>")
 LOOKUP_WARNING_PKG_RE = re.compile(r"Failed to look up (?:npm )?package ([^:,\n`]+)", re.IGNORECASE)
 DETECTED_UPDATE_LINE_RE = re.compile(
     r"^\s*-\s*`([^`\s]+)\s+([^`]+)`\s*(?:→|->)\s*\[Updates:\s*([^\]]+)\]",
-    re.MULTILINE,
 )
+APPROVE_BRANCH_RE = re.compile(r"<!--\s*(?:approve|unpend|rebase)-branch=([^\s>]+)\s*-->")
+REPLACEMENT_ITEM_RE = re.compile(
+    r"replace\s+dependency\s+([^\s]+)\s+with\s+([^\s]+(?:\s+[^\s]+)?)",
+    re.IGNORECASE,
+)
+APPROVAL_UPDATE_PKG_RE = re.compile(
+    r"(?:update|bump)\s+(?:dependency\s+)?([^\s]+)(?:\s+docker\s+tag)?(?:\s+from\s+v?[^\s]+)?(?:\s+to\s+v?([0-9A-Za-z.\-_>=<^~]+))?",
+    re.IGNORECASE,
+)
+BRANCH_MAJOR_RE = re.compile(r"-(\d+)\.x$")
+
+
+def _is_prerelease_version(raw_ver: str) -> bool:
+    cleaned = re.sub(r"^[~^>=<=]+", "", (raw_ver or "").strip()).lstrip("v")
+    return bool(PRERELEASE_RE.search(cleaned))
+
+
+def _normalize_dashboard_pkg_key(pkg: str) -> str:
+    cleaned = (pkg or "").strip().strip("`").lower()
+    if cleaned in {"node.js", "nodejs"}:
+        return "node"
+    return cleaned
+
+
+def _extract_major_number(ver: str) -> str:
+    cleaned = re.sub(r"^[~^>=<=]+", "", (ver or "").strip()).lstrip("v")
+    match = SEMVER_PARTS_RE.match(cleaned)
+    return match.group(1) if match else ""
+
+
+def _parse_deprecations_table(lines: list[str]) -> list[dict[str, object]]:
+    deprecations: list[dict[str, object]] = []
+    in_section = False
+    for raw_line in lines:
+        line = raw_line.strip()
+        if line.startswith("## "):
+            in_section = "deprecation" in line.lower() or "replacement" in line.lower()
+            continue
+        if not in_section or not (line.startswith("|") and line.endswith("|")):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if all(set(c) <= {"-", ":", " "} for c in cells):
+            continue
+        if cells[0].lower() == "datasource":
+            continue
+        datasource = _clean_table_cell(cells[0])
+        package = _clean_table_cell(cells[1])
+        badge_raw = cells[2].lower()
+        replacement_available = "available" in badge_raw and "unavailable" not in badge_raw
+        if package:
+            deprecations.append(
+                {
+                    "datasource": datasource,
+                    "package": package,
+                    "replacement_available": replacement_available,
+                }
+            )
+    return deprecations
+
+
+def parse_dependency_dashboard_body(body: str) -> dict[str, object]:
+    lines = (body or "").splitlines()
+    no_open_or_pending = "This repository currently has no open or pending branches." in (body or "")
+    lookup_warnings = sorted({pkg.strip() for pkg in LOOKUP_WARNING_PKG_RE.findall(body or "") if pkg.strip()})
+    deprecations = _parse_deprecations_table(lines)
+
+    open_items: list[str] = []
+    pending_approval_items: list[str] = []
+    pending_status_check_items: list[str] = []
+    other_pending_items: list[str] = []
+    approval_branches: dict[tuple[str, str], str] = {}
+    approval_pkg_branches: dict[str, str] = {}
+    replacements_by_pkg: dict[str, tuple[str, str]] = {}
+
+    current_section = ""
+    for raw_line in lines:
+        line = raw_line.strip()
+        if line.startswith("## "):
+            current_section = line[3:].strip().lower()
+            continue
+        if not (line.startswith("- [ ]") or line.startswith("- [x]")):
+            continue
+        if "<!-- manual job -->" in line or "<!-- approve-all-pending-prs -->" in line:
+            continue
+
+        branch_match = APPROVE_BRANCH_RE.search(line)
+        branch_name = branch_match.group(1).strip() if branch_match else ""
+        cleaned_item = re.sub(r"<!--[^>]+-->", "", line[5:]).strip()
+        cleaned_item = MARKDOWN_LINK_TEXT_RE.sub(r"\1", cleaned_item)
+        if not cleaned_item:
+            continue
+
+        if "pending approval" in current_section:
+            pending_approval_items.append(cleaned_item)
+            rep_match = REPLACEMENT_ITEM_RE.search(cleaned_item)
+            if rep_match:
+                old_pkg = _normalize_dashboard_pkg_key(rep_match.group(1))
+                new_spec = rep_match.group(2).strip()
+                replacements_by_pkg[old_pkg] = (new_spec, branch_name)
+                if branch_name:
+                    approval_pkg_branches[old_pkg] = branch_name
+            elif branch_name:
+                upd_match = APPROVAL_UPDATE_PKG_RE.search(cleaned_item)
+                if upd_match:
+                    pkg_key = _normalize_dashboard_pkg_key(upd_match.group(1))
+                    ver_hint = upd_match.group(2) or ""
+                    major_hint = _extract_major_number(ver_hint)
+                    if not major_hint:
+                        br_major = BRANCH_MAJOR_RE.search(branch_name)
+                        if br_major:
+                            major_hint = br_major.group(1)
+                    if major_hint:
+                        approval_branches[(pkg_key, major_hint)] = branch_name
+                    approval_pkg_branches.setdefault(pkg_key, branch_name)
+        elif "pending status check" in current_section:
+            pending_status_check_items.append(cleaned_item)
+        elif any(k in current_section for k in ("rate-limited", "rate limited", "pending", "awaited", "deferred", "other")):
+            other_pending_items.append(cleaned_item)
+        else:
+            open_items.append(cleaned_item)
+
+    detected_managers: list[str] = []
+    detected_updates: list[RenovateUpdateItem] = []
+    seen_update_keys: set[tuple[str, str, str, str]] = set()
+
+    in_detected_section = False
+    details_depth = 0
+    current_manager = ""
+    current_file = ""
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped.startswith("## "):
+            in_detected_section = "detected dependencies" in stripped.lower()
+            details_depth = 0
+            current_manager = ""
+            current_file = ""
+            continue
+
+        open_count = stripped.lower().count("<details")
+        close_count = stripped.lower().count("</details>")
+        summary_match = DETAILS_SUMMARY_RE.search(stripped)
+
+        if open_count:
+            details_depth += open_count
+            if summary_match:
+                summary_label = summary_match.group(1).strip()
+                if details_depth == 1:
+                    current_manager = summary_label
+                    if summary_label and summary_label not in detected_managers:
+                        detected_managers.append(summary_label)
+                elif details_depth == 2:
+                    current_file = summary_label
+
+        update_match = DETECTED_UPDATE_LINE_RE.match(raw_line)
+        if update_match and (in_detected_section or details_depth > 0 or "## detected dependencies" not in (body or "").lower()):
+            pkg_name = update_match.group(1).strip()
+            raw_cur = update_match.group(2).strip()
+            raw_targets = update_match.group(3)
+            cur_clean = re.sub(r"^[~^>=<=]+", "", raw_cur).lstrip("v")
+            candidates = [c.strip().strip("`") for c in re.findall(r"`([^`]+)`", raw_targets)]
+            if not candidates:
+                candidates = [c.strip().strip("`") for c in raw_targets.split(",") if c.strip()]
+
+            stable_candidates = [c for c in candidates if not _is_prerelease_version(c)]
+            if not stable_candidates and candidates:
+                stable_candidates = [candidates[0]]
+
+            pkg_key = _normalize_dashboard_pkg_key(pkg_name)
+            rep_spec, rep_branch = replacements_by_pkg.get(pkg_key, ("", ""))
+
+            for target_raw in stable_candidates:
+                target_clean = re.sub(r"^[~^>=<=]+", "", target_raw).lstrip("v")
+                if not pkg_name or not cur_clean or not target_clean or cur_clean == target_clean:
+                    continue
+                dedupe_key = (pkg_name, current_file, cur_clean, target_clean)
+                if dedupe_key in seen_update_keys:
+                    continue
+                seen_update_keys.add(dedupe_key)
+                upd_type = infer_semver_update_type(cur_clean, target_clean)
+                target_major = _extract_major_number(target_clean)
+                branch = (
+                    rep_branch
+                    or approval_branches.get((pkg_key, target_major), "")
+                    or approval_pkg_branches.get(pkg_key, "")
+                )
+                detected_updates.append(
+                    RenovateUpdateItem(
+                        package=pkg_name,
+                        update_type=upd_type,
+                        from_version=cur_clean,
+                        to_version=target_clean,
+                        raw_change=f"{cur_clean} -> {target_clean}",
+                        manager=current_manager,
+                        file=current_file,
+                        replacement=rep_spec,
+                        branch=branch,
+                    )
+                )
+
+        if close_count:
+            details_depth = max(0, details_depth - close_count)
+            if details_depth < 2:
+                current_file = ""
+            if details_depth == 0:
+                current_manager = ""
+
+    if not detected_managers:
+        detected_managers = DASHBOARD_MANAGER_RE.findall(body or "")
+
+    pending_or_rate_limited = pending_approval_items + other_pending_items
+    return {
+        "no_open_or_pending": no_open_or_pending,
+        "open_items": open_items,
+        "pending_approval_items": pending_approval_items,
+        "pending_status_check_items": pending_status_check_items,
+        "pending_or_rate_limited_items": pending_or_rate_limited,
+        "detected_managers": detected_managers,
+        "lookup_warnings": lookup_warnings,
+        "deprecations": deprecations,
+        "detected_updates": detected_updates,
+    }
 
 
 def inspect_dependency_dashboard(repo_path: str) -> DependencyDashboardInfo:
@@ -66,7 +296,7 @@ def inspect_dependency_dashboard(repo_path: str) -> DependencyDashboardInfo:
             "--search",
             "Dependency Dashboard in:title",
             "--json",
-            "number,title,state,body",
+            "number,title,state,updatedAt,body",
             "--limit",
             "10",
         ],
@@ -110,66 +340,28 @@ def inspect_dependency_dashboard(repo_path: str) -> DependencyDashboardInfo:
 
     number = int(dashboard_issue.get("number") or 0)
     state = str(dashboard_issue.get("state") or STATUS_UNKNOWN).upper()
+    updated_at = str(dashboard_issue.get("updatedAt") or "").strip()
     body = str(dashboard_issue.get("body") or "")
 
-    no_open_or_pending = "This repository currently has no open or pending branches." in body
-    detected_managers = DASHBOARD_MANAGER_RE.findall(body)
-    lookup_warnings = sorted({pkg.strip() for pkg in LOOKUP_WARNING_PKG_RE.findall(body) if pkg.strip()})
-
-    detected_updates: list[RenovateUpdateItem] = []
-    seen_detected_pkgs: set[str] = set()
-    for raw_pkg, raw_cur, raw_targets in DETECTED_UPDATE_LINE_RE.findall(body):
-        pkg_name = raw_pkg.strip()
-        if not pkg_name or pkg_name in seen_detected_pkgs:
-            continue
-        cur_clean = re.sub(r"^[~^>=<]+", "", raw_cur.strip()).lstrip("v")
-        candidates = [c.strip().strip("`") for c in re.findall(r"`([^`]+)`", raw_targets)]
-        if not candidates:
-            candidates = [c.strip().strip("`") for c in raw_targets.split(",") if c.strip()]
-        # Prefer first stable (non-prerelease) target version
-        target_raw = next((c for c in candidates if "-" not in c), candidates[0] if candidates else "")
-        target_clean = re.sub(r"^[~^>=<]+", "", target_raw).lstrip("v")
-        if not cur_clean or not target_clean or cur_clean == target_clean:
-            continue
-        upd_type = infer_semver_update_type(cur_clean, target_clean)
-        seen_detected_pkgs.add(pkg_name)
-        detected_updates.append(
-            RenovateUpdateItem(
-                package=pkg_name,
-                update_type=upd_type,
-                from_version=cur_clean,
-                to_version=target_clean,
-                raw_change=f"{cur_clean} -> {target_clean}",
-            )
-        )
-
-    open_items: list[str] = []
-    pending_items: list[str] = []
-    current_section = ""
-
-    for raw_line in body.splitlines():
-        line = raw_line.strip()
-        if line.startswith("## "):
-            current_section = line[3:].strip().lower()
-            continue
-        if not (line.startswith("- [ ]") or line.startswith("- [x]")):
-            continue
-        if "<!-- manual job -->" in line or "<!-- approve-all-pending-prs -->" in line:
-            continue
-        cleaned_item = re.sub(r"<!--[^>]+-->", "", line[5:]).strip()
-        cleaned_item = MARKDOWN_LINK_TEXT_RE.sub(r"\1", cleaned_item)
-        if not cleaned_item:
-            continue
-        if any(k in current_section for k in ("rate-limited", "rate limited", "pending", "awaited", "deferred", "other")):
-            pending_items.append(cleaned_item)
-        else:
-            open_items.append(cleaned_item)
+    parsed = parse_dependency_dashboard_body(body)
+    no_open_or_pending = bool(parsed["no_open_or_pending"])
+    open_items = list(parsed["open_items"])
+    pending_approval_items = list(parsed["pending_approval_items"])
+    pending_status_check_items = list(parsed["pending_status_check_items"])
+    pending_items = list(parsed["pending_or_rate_limited_items"])
+    detected_managers = list(parsed["detected_managers"])
+    lookup_warnings = list(parsed["lookup_warnings"])
+    deprecations = list(parsed["deprecations"])
+    detected_updates = list(parsed["detected_updates"])
 
     status = STATUS_PASS if state == "OPEN" else STATUS_FAIL
     details = (
         "No open or pending branches on Dependency Dashboard."
         if no_open_or_pending
-        else f"Dashboard #{number} ({state}): {len(open_items)} open item(s), {len(pending_items)} pending/rate-limited."
+        else (
+            f"Dashboard #{number} ({state}): {len(open_items)} open, "
+            f"{len(pending_items)} pending approval, {len(pending_status_check_items)} automerge pending checks."
+        )
     )
     if lookup_warnings:
         details += f" Lookup warning(s): {', '.join(lookup_warnings)}."
@@ -178,11 +370,15 @@ def inspect_dependency_dashboard(repo_path: str) -> DependencyDashboardInfo:
         status=status,
         issue_number=number,
         state=state,
+        updated_at=updated_at,
         no_open_or_pending=no_open_or_pending,
         open_items=open_items,
         pending_or_rate_limited_items=pending_items,
+        pending_approval_items=pending_approval_items,
+        pending_status_check_items=pending_status_check_items,
         detected_managers=detected_managers,
         lookup_warnings=lookup_warnings,
+        deprecations=deprecations,
         detected_updates=detected_updates,
         details=details,
     )
@@ -929,6 +1125,57 @@ def inspect_single_renovate_pr(
     )
 
 
+def _inspect_jenkins_commit_status(repo_path: str) -> tuple[str, str]:
+    branch = git_output(repo_path, ["branch", "--show-current"]) or DEFAULT_HEAD_BRANCH
+    refs_to_try = [branch]
+    if DEFAULT_HEAD_BRANCH and DEFAULT_HEAD_BRANCH not in refs_to_try:
+        refs_to_try.append(DEFAULT_HEAD_BRANCH)
+
+    last_error = ""
+    for ref in refs_to_try:
+        res = run_command(
+            ["gh", "api", "--method", "GET", f"repos/{{owner}}/{{repo}}/commits/{ref}/status"],
+            cwd=repo_path,
+            silent=True,
+        )
+        if res.returncode != 0:
+            last_error = describe_command_failure(res)
+            continue
+        try:
+            payload = json.loads(res.stdout or "{}")
+        except Exception:
+            last_error = "Invalid JSON returned by gh api commit status."
+            continue
+        if not isinstance(payload, dict):
+            continue
+
+        statuses = payload.get("statuses")
+        if not isinstance(statuses, list) or not statuses:
+            continue
+
+        jenkins_statuses = [
+            st
+            for st in statuses
+            if isinstance(st, dict) and "jenkins" in str(st.get("context") or "").lower()
+        ]
+        target_statuses = jenkins_statuses or [st for st in statuses if isinstance(st, dict)]
+        if not target_statuses:
+            continue
+
+        states = [str(st.get("state") or "").lower() for st in target_statuses]
+        contexts = [str(st.get("context") or "ci") for st in target_statuses]
+        if any(s in {"failure", "error"} for s in states):
+            return STATUS_FAIL, f"Jenkins status on '{ref}': FAIL ({', '.join(contexts[:2])})."
+        if any(s == "pending" for s in states):
+            return STATUS_PENDING, f"Jenkins status on '{ref}': PENDING ({', '.join(contexts[:2])})."
+        if any(s == "success" for s in states):
+            return STATUS_PASS, f"Jenkins status on '{ref}': PASS ({', '.join(contexts[:2])})."
+
+    if last_error:
+        return STATUS_UNKNOWN, f"Jenkinsfile present; commit status unavailable via gh ({last_error})."
+    return STATUS_UNKNOWN, "Jenkinsfile present; no Jenkins commit status reported on GitHub."
+
+
 def inspect_ci_status(repo_path: str) -> CIStatusSummary:
     repo_root = Path(repo_path)
     workflows_dir = repo_root / ".github" / "workflows"
@@ -977,9 +1224,8 @@ def inspect_ci_status(repo_path: str) -> CIStatusSummary:
 
     jenkinsfile = repo_root / "Jenkinsfile"
     if jenkinsfile.is_file():
-        jenkins_status = STATUS_UNKNOWN
         jenkins_file: str | None = "Jenkinsfile"
-        jenkins_details = "Jenkinsfile present; remote Jenkins API status not configured in Phase 1 (UNKNOWN)."
+        jenkins_status, jenkins_details = _inspect_jenkins_commit_status(repo_path)
     else:
         jenkins_status = STATUS_UNKNOWN
         jenkins_file = None

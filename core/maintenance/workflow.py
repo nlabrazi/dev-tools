@@ -17,10 +17,15 @@ from rich.prompt import Prompt
 from core.maintenance.analyzer import classify_repository_update_risks
 from core.maintenance.detector import (
     detect_project_stacks,
+    has_renovate_config,
     inspect_git_state,
     inspect_renovate_config,
 )
 from core.maintenance.environments import build_environment_matrix, collect_declared_versions
+from core.maintenance.majors import (
+    build_pending_majors_snapshot,
+    write_pending_majors_snapshot,
+)
 from core.maintenance.git_ops import (
     apply_direct_staging_updates,
     apply_ruby_gem_updates,
@@ -208,6 +213,10 @@ def audit_repository(
         reservations.append(
             f"Renovate Dependency Dashboard issue #{dashboard.issue_number} is {dashboard.state} (should remain OPEN)."
         )
+    elif renovate_config.exists and dashboard.state == "MISSING":
+        reservations.append(
+            "No Renovate Dependency Dashboard issue found on GitHub (repository may not yet be registered on self-hosted Renovate)."
+        )
     if dashboard.pending_or_rate_limited_items:
         reservations.append(
             f"{len(dashboard.pending_or_rate_limited_items)} pending/rate-limited update(s) remain on the Dependency Dashboard."
@@ -215,7 +224,7 @@ def audit_repository(
     if dashboard.lookup_warnings:
         reservations.append(
             f"Renovate lookup warning(s) on Dependency Dashboard #{dashboard.issue_number}: "
-            f"{', '.join(dashboard.lookup_warnings)} (check Mend Credentials / Host Rule for npm.pkg.github.com)."
+            f"{', '.join(dashboard.lookup_warnings)} (check Renovate hostRules / RENOVATE_NPM_GITHUB_PAT for npm.pkg.github.com)."
         )
 
     has_problematic_drift = False
@@ -229,12 +238,13 @@ def audit_repository(
         for pr in open_prs
     )
 
+    has_major_updates = any(u.update_type == "major" for u in dashboard.detected_updates)
     overall_status = _compute_overall_status(
         renovate_exists=renovate_config.exists and renovate_config.valid_json,
         has_problematic_drift=has_problematic_drift,
         has_blocked_or_breaking_pr=has_blocked_or_breaking_pr,
         open_prs_count=len(open_prs),
-        pending_updates_count=len(dashboard.pending_or_rate_limited_items),
+        pending_updates_count=len(dashboard.pending_or_rate_limited_items) + (1 if has_major_updates else 0),
         has_reservations=bool(reservations),
     )
 
@@ -589,10 +599,30 @@ def run_ruby_gem_bump_workflow(
     return apply_status
 
 
+def _partition_renovate_repositories(
+    repositories: list[tuple[str, str]],
+    *,
+    filter_renovate_only: bool = True,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    if not filter_renovate_only:
+        return list(repositories), []
+    included: list[tuple[str, str]] = []
+    skipped: list[str] = []
+    for repo_name, repo_path in repositories:
+        if Path(repo_path).is_dir() and not has_renovate_config(repo_path):
+            skipped.append(repo_name)
+        else:
+            included.append((repo_name, repo_path))
+    return included, skipped
+
+
 def run_dependency_maintenance_for_all_repos(
     repositories: list[tuple[str, str]],
     *,
     include_ollama_analysis: bool = False,
+    filter_renovate_only: bool = True,
+    export_majors: bool = True,
+    export_path: str | Path | None = None,
     target_console: Console | None = None,
 ) -> list[AuditReport]:
     out = target_console or console
@@ -607,38 +637,89 @@ def run_dependency_maintenance_for_all_repos(
         )
         return []
 
-    total = len(repositories)
-    clear_screen(out)
-    out.print(
-        ui_banner(
-            "Dependency Maintenance · ALL",
-            status_items=[f"{total} dépôts (scan rapide sans Ollama)"],
-        )
+    target_repos, skipped_non_renovate = _partition_renovate_repositories(
+        repositories,
+        filter_renovate_only=filter_renovate_only,
     )
+    if not target_repos:
+        out.print(
+            ui_panel(
+                "Aucun dépôt configuré avec Renovate n'a été trouvé dans les dossiers scannés.",
+                title="Dependency Maintenance · ALL",
+                tone="warning",
+                compact=True,
+            )
+        )
+        return []
+
+    total = len(target_repos)
+    clear_screen(out)
+    status_items = [f"{total} dépôts Renovate (scan rapide sans Ollama)"]
+    if skipped_non_renovate:
+        status_items.append(f"{len(skipped_non_renovate)} hors Renovate ignoré(s)")
+    out.print(ui_banner("Dependency Maintenance · ALL", status_items=status_items))
 
     reports: list[AuditReport] = []
     failed_repos: list[tuple[str, str]] = []
 
-    for idx, (repo_name, repo_path) in enumerate(repositories, start=1):
-        prefix = f"({idx}/{total}) "
-        try:
-            report = _audit_with_progress(
-                repo_path,
-                repo_name,
-                include_ollama_analysis=include_ollama_analysis,
-                prefix=prefix,
-                target_console=out,
-            )
-        except Exception as err:
-            failed_repos.append((repo_name, str(err)))
-            continue
+    out.print()
+    with Progress(
+        SpinnerColumn(style="bold cyan"),
+        TextColumn("[bold cyan]{task.description}"),
+        BarColumn(bar_width=32),
+        TaskProgressColumn(),
+        TimeElapsedColumn(),
+        console=out,
+        transient=True,
+    ) as progress:
+        fleet_task = progress.add_task(
+            f"Scan flotte Renovate (0/{total})...",
+            total=total * 5,
+        )
 
-        reports.append(report)
+        for idx, (repo_name, repo_path) in enumerate(target_repos, start=1):
+            base_completed = (idx - 1) * 5
+
+            def _on_repo_progress(step: int, message: str, *, _base: int = base_completed, _idx: int = idx) -> None:
+                progress.update(
+                    fleet_task,
+                    completed=_base + max(0, min(step - 1, 4)),
+                    description=f"({_idx}/{total}) {message}",
+                )
+
+            progress.update(
+                fleet_task,
+                completed=base_completed,
+                description=f"({idx}/{total}) [{repo_name}] Initialisation...",
+            )
+            try:
+                report = audit_repository(
+                    repo_path,
+                    repo_name,
+                    include_ollama_analysis=include_ollama_analysis,
+                    progress_callback=_on_repo_progress,
+                )
+            except Exception as err:
+                failed_repos.append((repo_name, str(err)))
+            else:
+                reports.append(report)
+            progress.update(fleet_task, completed=idx * 5)
+
+    export_result: tuple[str, Path] | None = None
+    if export_majors:
+        snapshot = build_pending_majors_snapshot(
+            reports,
+            skipped_non_renovate=skipped_non_renovate,
+            failed_repos=failed_repos,
+        )
+        export_result = write_pending_majors_snapshot(snapshot, output_path=export_path)
 
     clear_screen(out)
     render_all_repos_maintenance_summary(
         reports,
         failed_repos=failed_repos,
+        skipped_non_renovate=skipped_non_renovate,
+        export_result=export_result,
         target_console=out,
     )
     return reports

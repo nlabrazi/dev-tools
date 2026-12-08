@@ -70,11 +70,17 @@ class DryRunTests(unittest.TestCase):
         ):
             fetch_result = run_command(["git", "fetch", "--all", "--prune"], cwd="/tmp/repo", silent=True)
             gh_result = run_command(["gh", "pr", "view", "42", "--json", "state"], cwd="/tmp/repo", silent=True)
+            gh_issue_result = run_command(["gh", "issue", "list", "--state", "all"], cwd="/tmp/repo", silent=True)
+            gh_api_get = run_command(["gh", "api", "--method", "GET", "repos/a/b/commits/staging/status"], cwd="/tmp/repo", silent=True)
+            gh_api_mutate = run_command(["gh", "api", "--method", "GET", "repos/a/b/issues", "-f", "title=x"], cwd="/tmp/repo", silent=True)
 
         self.assertEqual(fetch_result.returncode, 99)
         self.assertIn("blocked mutating command", fetch_result.stderr)
         self.assertEqual(gh_result.returncode, 0)
-        subprocess_run.assert_called_once()
+        self.assertEqual(gh_issue_result.returncode, 0)
+        self.assertEqual(gh_api_get.returncode, 0)
+        self.assertEqual(gh_api_mutate.returncode, 99)
+        self.assertEqual(subprocess_run.call_count, 3)
 
     def test_run_command_checked_raises_dry_run_blocked_error_for_mutations(self) -> None:
         set_dry_run(True)

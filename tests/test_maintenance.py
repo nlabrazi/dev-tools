@@ -1565,5 +1565,273 @@ class MaintenanceSessionResumeTests(unittest.TestCase):
             )
 
 
+class Renovate456CalibrationAndMajorsExportTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_dry_run(False)
+
+    def test_parses_renovate_45_multitargets_docker_tags_deprecations_and_status_checks(self) -> None:
+        from core.maintenance import parse_dependency_dashboard_body
+
+        body = (
+            "## Deprecations / Replacements\n"
+            "> [!WARNING]\n"
+            "| Datasource | Package | Replacement PR? |\n"
+            "|------------|------|--------------|\n"
+            "| npm | `@types/bcryptjs` | ![Unavailable](https://img.shields.io/badge/unavailable-orange) |\n"
+            "| npm | [npm-run-all](https://example.com) | ![Available](https://img.shields.io/badge/available-green) |\n\n"
+            "## Pending Approval\n"
+            " - [ ] <!-- approve-branch=renovate/npm-run-all-replacement -->chore(deps): replace dependency npm-run-all with npm-run-all2 ^5.0.0\n"
+            " - [ ] <!-- approve-branch=renovate/node-24.x -->chore(deps): update node.js to >=24.23.0\n"
+            " - [ ] <!-- approve-branch=renovate/node-26.x -->chore(deps): update node.js\n"
+            " - [ ] <!-- approve-branch=renovate/pytest-9.x -->chore(deps): update dependency pytest to v9\n"
+            " - [ ] <!-- approve-all-pending-prs -->Create all\n\n"
+            "## Pending Status Checks\n"
+            " - [ ] <!-- unpend-branch=renovate/automerge -->chore(deps): update dependency vue-tsc to ^3.4.1\n\n"
+            "## Detected Dependencies\n"
+            "<details><summary>docker-compose (1)</summary>\n"
+            "<blockquote>\n"
+            "<details><summary>docker-compose.yml (2)</summary>\n"
+            " - `redis 7-alpine` → [Updates: `8-alpine`]\n"
+            " - `docker.io/library/postgres 16-alpine` → [Updates: `19-alpine`]\n"
+            "</details>\n"
+            "</blockquote>\n"
+            "</details>\n"
+            "<details><summary>dockerfile (1)</summary>\n"
+            "<blockquote>\n"
+            "<details><summary>Dockerfile (2)</summary>\n"
+            " - `node 26-bookworm-slim` → [Updates: `26.14.0-bookworm-slim`]\n"
+            " - `node 26-bookworm-slim` → [Updates: `26.14.0-bookworm-slim`]\n"
+            "</details>\n"
+            "</blockquote>\n"
+            "</details>\n"
+            "<details><summary>npm (1)</summary>\n"
+            "<blockquote>\n"
+            "<details><summary>package.json (3)</summary>\n"
+            " - `npm-run-all ^4.1.5` → [Updates: `^5.0.0`]\n"
+            " - `node >=24.0.0` → [Updates: `>=24.23.0`, `>=26.14.0`]\n"
+            " - `vue-tsc ^3.3.14` → [Updates: `^3.4.1`, `^4.0.0-beta.1`]\n"
+            "</details>\n"
+            "</blockquote>\n"
+            "</details>\n"
+            "<details><summary>pip_requirements (1)</summary>\n"
+            "<blockquote>\n"
+            "<details><summary>api/requirements-test.txt (1)</summary>\n"
+            " - `pytest ==8.3.5` → [Updates: `==8.4.2`, `==9.2.0`]\n"
+            "</details>\n"
+            "</blockquote>\n"
+            "</details>\n"
+        )
+
+        parsed = parse_dependency_dashboard_body(body)
+        # Level-2 Dockerfile summary must NOT pollute detected_managers
+        self.assertEqual(parsed["detected_managers"], ["docker-compose", "dockerfile", "npm", "pip_requirements"])
+        self.assertEqual(len(parsed["pending_approval_items"]), 4)
+        self.assertEqual(len(parsed["pending_status_check_items"]), 1)
+        self.assertEqual(len(parsed["pending_or_rate_limited_items"]), 4)
+        self.assertEqual(len(parsed["deprecations"]), 2)
+        self.assertFalse(parsed["deprecations"][0]["replacement_available"])
+        self.assertTrue(parsed["deprecations"][1]["replacement_available"])
+
+        updates = parsed["detected_updates"]
+        majors = [u for u in updates if u.update_type == "major"]
+        by_key = {(u.package, u.to_version): u for u in majors}
+
+        # Docker tags with -alpine must NOT be mistaken for prereleases
+        self.assertIn(("redis", "8-alpine"), by_key)
+        self.assertEqual(by_key[("redis", "8-alpine")].manager, "docker-compose")
+        self.assertEqual(by_key[("redis", "8-alpine")].file, "docker-compose.yml")
+        self.assertIn(("docker.io/library/postgres", "19-alpine"), by_key)
+
+        # Multi-target updates preserve major target alongside minor target
+        self.assertIn(("pytest", "9.2.0"), by_key)
+        self.assertEqual(by_key[("pytest", "9.2.0")].branch, "renovate/pytest-9.x")
+        self.assertIn(("node", "26.14.0"), by_key)
+        self.assertEqual(by_key[("node", "26.14.0")].branch, "renovate/node-26.x")
+
+        # Replacement metadata is correlated from Pending Approval
+        self.assertIn(("npm-run-all", "5.0.0"), by_key)
+        self.assertEqual(by_key[("npm-run-all", "5.0.0")].replacement, "npm-run-all2 ^5.0.0")
+        self.assertEqual(by_key[("npm-run-all", "5.0.0")].branch, "renovate/npm-run-all-replacement")
+
+        # Prerelease target ^4.0.0-beta.1 is skipped while stable ^3.4.1 is kept
+        self.assertNotIn(("vue-tsc", "4.0.0-beta.1"), by_key)
+        self.assertTrue(any(u.package == "vue-tsc" and u.to_version == "3.4.1" for u in updates))
+
+        # Duplicate multi-stage FROM lines in Dockerfile are deduplicated
+        dockerfile_node = [u for u in updates if u.file == "Dockerfile" and u.package == "node"]
+        self.assertEqual(len(dockerfile_node), 1)
+
+    def test_detects_renovate_auto_and_manual_modes_and_jenkins_commit_status(self) -> None:
+        from core.maintenance import (
+            RENOVATE_MODE_AUTO,
+            RENOVATE_MODE_LOCAL,
+            RENOVATE_MODE_MANUAL,
+            has_renovate_config,
+            inspect_ci_status,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            self.assertFalse(has_renovate_config(tmp_dir))
+
+            (root / "renovate.json").write_text(
+                json.dumps(
+                    {
+                        "extends": [
+                            "github>nlabrazi/dev-platform//configs/renovate/base",
+                            "github>nlabrazi/dev-platform//configs/renovate/automerge",
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(has_renovate_config(tmp_dir))
+            self.assertEqual(inspect_renovate_config(tmp_dir).mode, RENOVATE_MODE_AUTO)
+
+            (root / "renovate.json").write_text(
+                json.dumps(
+                    {
+                        "extends": [
+                            "github>nlabrazi/dev-platform//configs/renovate/base",
+                            "github>nlabrazi/dev-platform//configs/renovate/automerge-python",
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(inspect_renovate_config(tmp_dir).mode, RENOVATE_MODE_AUTO)
+
+            (root / "renovate.json").write_text(
+                json.dumps({"extends": ["github>nlabrazi/dev-platform//configs/renovate/base"]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(inspect_renovate_config(tmp_dir).mode, RENOVATE_MODE_MANUAL)
+
+            (root / "renovate.json").write_text(
+                json.dumps({"extends": ["config:recommended"]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(inspect_renovate_config(tmp_dir).mode, RENOVATE_MODE_LOCAL)
+
+            (root / "Jenkinsfile").write_text("pipeline {}", encoding="utf-8")
+            jenkins_ok = subprocess.CompletedProcess(
+                args=["gh", "api"],
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "state": "success",
+                        "statuses": [
+                            {"context": "continuous-integration/jenkins/branch", "state": "success"}
+                        ],
+                    }
+                ),
+                stderr="",
+            )
+            with patch("core.maintenance.renovate.git_output", return_value="staging"), patch(
+                "core.maintenance.renovate.run_command", return_value=jenkins_ok
+            ):
+                ci = inspect_ci_status(tmp_dir)
+            self.assertEqual(ci.jenkins_status, STATUS_PASS)
+            self.assertIn("PASS", ci.jenkins_details)
+
+    def test_fleet_majors_snapshot_aggregates_canonical_packages_and_respects_dry_run(self) -> None:
+        from datetime import datetime, timezone
+        from core.maintenance import (
+            RENOVATE_MODE_AUTO,
+            RENOVATE_MODE_MANUAL,
+            AuditReport,
+            CIStatusSummary,
+            DependencyDashboardInfo,
+            GitStateInfo,
+            build_pending_majors_snapshot,
+            write_pending_majors_snapshot,
+        )
+
+        def _report(name: str, mode: str, updates: list[RenovateUpdateItem], deps: list[dict] | None = None) -> AuditReport:
+            return AuditReport(
+                repo_name=name,
+                repo_path=f"/tmp/{name}",
+                generated_at="2026-12-08 20:00:00",
+                git_state=GitStateInfo("staging", "master", "origin/HEAD", True),
+                stacks=[],
+                renovate_config=RenovateConfigInfo(exists=True, valid_json=True, extends_dev_platform=True, mode=mode),
+                dashboard=DependencyDashboardInfo(
+                    issue_number=1,
+                    state="OPEN",
+                    updated_at="2026-12-07T18:00:00Z",
+                    detected_updates=updates,
+                    deprecations=deps or [],
+                ),
+                open_prs=[],
+                ci_summary=CIStatusSummary(jenkins_file="Jenkinsfile", jenkins_status=STATUS_PASS),
+                env_matrix=[],
+            )
+
+        r1 = _report(
+            "argandici",
+            RENOVATE_MODE_AUTO,
+            [
+                RenovateUpdateItem("postgres", "major", "15", "19", "15 -> 19", "docker-compose", "docker-compose.yml"),
+            ],
+            [{"datasource": "npm", "package": "@types/bcryptjs", "replacement_available": False}],
+        )
+        r2 = _report(
+            "vps-infra",
+            RENOVATE_MODE_MANUAL,
+            [
+                RenovateUpdateItem(
+                    "docker.io/library/postgres",
+                    "major",
+                    "16-alpine",
+                    "19-alpine",
+                    "16-alpine -> 19-alpine",
+                    "docker-compose",
+                    "infra/authentik/docker-compose.yml",
+                ),
+                RenovateUpdateItem("fastapi", "minor", "0.115.0", "0.165.2", "0.115.0 -> 0.165.2", "pip_requirements", "requirements.txt"),
+            ],
+        )
+        r3 = _report(
+            "sjvtdm",
+            RENOVATE_MODE_AUTO,
+            [
+                RenovateUpdateItem("postgres", "major", "18", "19", "18 -> 19", "github-actions", ".github/workflows/tests.yml"),
+            ],
+        )
+
+        snapshot = build_pending_majors_snapshot(
+            [r1, r2, r3],
+            skipped_non_renovate=["dev-skills"],
+            now=datetime(2026, 12, 8, 20, 0, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(snapshot["summary"]["repos_scanned"], 3)
+        self.assertEqual(snapshot["summary"]["unique_major_packages"], 1)
+        self.assertEqual(snapshot["summary"]["total_major_occurrences"], 3)
+        self.assertEqual(snapshot["summary"]["total_zero_x_minors"], 1)
+        self.assertEqual(snapshot["summary"]["total_deprecations"], 1)
+
+        pg = snapshot["packages"][0]
+        self.assertEqual(pg["package"], "postgres")
+        self.assertEqual(pg["ecosystem"], "docker")
+        self.assertEqual(pg["repos"], ["argandici", "sjvtdm", "vps-infra"])
+        self.assertEqual(pg["target_version"], "19")
+        self.assertEqual(pg["managers"], ["docker-compose", "github-actions"])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "pending-majors.json"
+            set_dry_run(True)
+            dry_status, dry_path = write_pending_majors_snapshot(snapshot, output_path=target)
+            self.assertEqual(dry_status, "dry-run")
+            self.assertEqual(dry_path, target)
+            self.assertFalse(target.exists())
+
+            set_dry_run(False)
+            prod_status, prod_path = write_pending_majors_snapshot(snapshot, output_path=target)
+            self.assertEqual(prod_status, "saved")
+            self.assertEqual(prod_path, target)
+            self.assertTrue(target.is_file())
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["packages"][0]["package"], "postgres")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Calibrate Renovate 45.6.1 Dependency Dashboard parser for multi-target updates, Docker tag suffixes, manager/manifest nesting, deprecations/replacements, and separation of `Pending Approval` vs `Pending Status Checks`.
+- Display Renovate `Auto`/`Manuel` mode badges, live Jenkins commit status in the CI column, per-repo major count, and a deduplicated fleet major-updates table in `[7] Dependency Maintenance` (`ALL`).
+- Export a compact, deterministic JSON snapshot (`dev-skills/.local/pending-majors.json`) from `[7] ALL` and non-interactively via `--export-majors` (`--output`, `DEVTOOLS_MAJORS_EXPORT_PATH`).
+
+### Changed
+
+- Use a single continuous fleet progress bar in `[7] ALL` and filter out repositories without Renovate configuration instead of flagging false `RENOVATE ABSENT` errors.
+- Remove legacy Mend wording in maintenance warnings and documentation.
+
+## [v1.23.0] - 2026-12-08
+
 ### Changed
 
 - Keep results on screen until Enter returns to the menu. Move workflow descriptions and aliases into `?` help.
 - Use labeled, color-coded feedback for Git workflows and a short, optional typing effect for the main menu, workflow headings and previews.
+- Outline the Review Result panel in green. Points to check appear in yellow and risks in red.
 - Remove the ASCII-art banners and the pyfiglet dependency.
 
 ## [v1.21.0] - 2026-11-24
